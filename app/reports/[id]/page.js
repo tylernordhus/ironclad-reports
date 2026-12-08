@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js'
 import Link from 'next/link'
 import DailyReportApproval from '@/app/components/DailyReportApproval'
+import DailyReportExports from '@/app/components/DailyReportExports'
 import { notFound } from 'next/navigation'
 import { voiceBucket } from '@/lib/report-voice'
 import { getUserId } from '@/lib/get-user-id'
@@ -140,6 +141,17 @@ export default async function ReportDetail({ params }) {
               approved={Boolean(report.inspector_approved_at)}
               canApprove={report.user_id === userId}
               reportText={reportText}
+            />
+          )}
+
+          {report.inspector_approved_at && (
+            <DailyReportExports
+              key={report.report_revision}
+              id={report.id}
+              revision={report.report_revision}
+              projectName={report.project_name}
+              reportDate={report.report_date}
+              canArchiveVoice={Boolean(archive.data?.length)}
             />
           )}
 

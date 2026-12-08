@@ -4,6 +4,7 @@ import { PDFDocument, rgb, StandardFonts } from 'pdf-lib'
 import { recordAuditEvent } from '@/lib/audit-log'
 import { getUserId } from '@/lib/get-user-id'
 import { getAccessibleReportById } from '@/lib/report-access'
+import { approvedReportExportError, attachmentDisposition, reportExportFilename } from '@/lib/report-export'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
@@ -67,6 +68,13 @@ export async function GET(request, { params }) {
   if (error || !report) {
     return new Response('Report not found', { status: 404 })
   }
+
+  const approvedDownload = request.nextUrl.searchParams.get('download') === 'approved'
+  if (approvedDownload) {
+    const exportError = approvedReportExportError(report, request.nextUrl.searchParams.get('revision'))
+    if (exportError) return Response.json({ error: exportError }, { status: 409 })
+  }
+
 
   const { data: settings } = await supabase
     .from('settings')
@@ -270,7 +278,12 @@ export async function GET(request, { params }) {
   return new Response(pdfBytes, {
     headers: {
       'Content-Type': 'application/pdf',
-      'Content-Disposition': `inline; filename="daily-report-${report.project_name}-${report.report_date}.pdf"`,
+      'Content-Disposition': approvedDownload
+        ? attachmentDisposition(reportExportFilename({
+            projectName: report.project_name, reportDate: report.report_date, revision: report.report_revision,
+          }, 'pdf'))
+        : `inline; filename="daily-report-${report.project_name}-${report.report_date}.pdf"`,
+      'Cache-Control': 'private, no-store',
     },
   })
 }
