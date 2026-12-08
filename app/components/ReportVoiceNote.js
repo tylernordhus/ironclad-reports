@@ -5,7 +5,7 @@ import { voiceExtension, voiceMaxBytes } from '@/lib/report-voice'
 
 const maxDuration = 60000
 
-export default function ReportVoiceNote({ note, setNote, onUseText, onBusyChange, disabled }) {
+export default function ReportVoiceNote({ note, setNote, onUseText, onBusyChange, disabled, conversation = false, className }) {
   const active = useRef(null)
   const mounted = useRef(false)
   const [status, setStatus] = useState('')
@@ -102,6 +102,12 @@ export default function ReportVoiceNote({ note, setNote, onUseText, onBusyChange
       return
     }
 
+    if (conversation) {
+      setStatus('')
+      onUseText(transcript)
+      return
+    }
+
     setStatus('rewriting')
     try {
       const response = await fetch('/api/reports/polish', {
@@ -127,12 +133,12 @@ export default function ReportVoiceNote({ note, setNote, onUseText, onBusyChange
   }, [status, onBusyChange])
 
   return (
-    <fieldset disabled={disabled} style={{ margin: '1rem 0', padding: '.75rem', borderRadius: '6px' }}>
-      <legend>Record a voice note</legend>
+    <fieldset disabled={disabled} className={className} style={conversation ? undefined : { margin: '1rem 0', padding: '.75rem', borderRadius: '6px' }}>
+      {!conversation && <legend>Record a voice note</legend>}
       {status === 'recording' ? (
-        <button type="button" onClick={stop} style={voiceButtonStyle}>Finish recording</button>
+        <button type="button" onClick={stop} style={conversation ? undefined : voiceButtonStyle}>Finish recording</button>
       ) : (
-        !note && <button type="button" onClick={record} disabled={!!status} style={voiceButtonStyle}>Start recording</button>
+        !note && <button type="button" onClick={record} disabled={!!status} style={conversation ? undefined : voiceButtonStyle} aria-label={conversation ? 'Tap to speak' : undefined}>{conversation ? <Microphone /> : 'Start recording'}</button>
       )}
       {status && <p role="status">{{ starting: 'Waiting for microphone…', recording: 'Recording…', transcribing: 'Transcribing…', rewriting: 'Rewriting…' }[status]}</p>}
       {error && <p role="alert">{error}</p>}
@@ -143,10 +149,19 @@ export default function ReportVoiceNote({ note, setNote, onUseText, onBusyChange
           {note.transcript && <p style={{ whiteSpace: 'pre-wrap' }}>{note.transcript}</p>}
           {!note.transcript && !status && <button type="button" onClick={() => makeDraft(note)}>Retry transcription</button>}{' '}
           <button type="button" disabled={!!status} onClick={() => { setNote(null); setError('') }}>Remove attachment</button>
-          <p style={{ fontSize: '.85rem' }}>Edit the report text below before saving.</p>
+          {!conversation && <p style={{ fontSize: '.85rem' }}>Edit the report text below before saving.</p>}
         </details>
       )}
     </fieldset>
+  )
+}
+
+function Microphone() {
+  return (
+    <svg aria-hidden="true" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+      <rect x="9" y="2" width="6" height="12" rx="3" />
+      <path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4m-3 0h6" />
+    </svg>
   )
 }
 

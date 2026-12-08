@@ -170,6 +170,20 @@ export default async function ProjectDetail({ params }) {
       </div>
 
       <div style={{ display: 'flex', gap: '1rem', marginBottom: '2rem', flexWrap: 'wrap' }}>
+        {showDailyReports ? <Link href={`/projects/${project.id}/field-assistant`} style={{
+          flex: 1,
+          minWidth: '140px',
+          padding: '.8rem 1rem',
+          background: '#225de2',
+          color: 'white',
+          borderRadius: '6px',
+          textDecoration: 'none',
+          fontWeight: '600',
+          fontSize: '.9rem',
+          textAlign: 'center'
+        }}>
+          Field Assistant
+        </Link> : null}
         {showDailyReports ? <Link href={'/daily-report?project_id=' + project.id + '&project_name=' + encodeURIComponent(project.project_name)} style={{
           flex: 1,
           minWidth: '140px',

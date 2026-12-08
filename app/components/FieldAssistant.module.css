@@ -1,0 +1,36 @@
+.shell { --ink: #1b2533; --muted: #536175; --line: #d8dfe9; --blue: #225de2; box-sizing: border-box; max-width: 860px; margin: clamp(0px, 4vw, 24px) auto; padding: clamp(16px, 4vw, 32px); background: #f3f6fa; color: var(--ink); border: 1px solid var(--line); border-radius: 24px; }
+.header, .project { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.header { padding-bottom: 18px; border-bottom: 1px solid var(--line); }
+.header strong { display: block; letter-spacing: .055em; font-size: 1.2rem; }
+.header span, .project span, .local { color: var(--muted); font-size: .875rem; }
+.header a { display: grid; align-items: center; min-height: 44px; color: #18489f; font-size: .875rem; text-align: right; }
+.project { margin: 20px 0; }
+.project h1 { font-size: clamp(1.2rem, 3vw, 1.6rem); margin: 0 0 3px; }
+.project .badge { background: #f9e7d9; color: #803807; border-radius: 999px; padding: 4px 10px; }
+.conversation, .exchange { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
+.assistant, .inspector { margin: 0; padding: 12px 15px; border-radius: 16px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.assistant { background: white; border-bottom-left-radius: 5px; margin-right: 8%; }
+.inspector { background: var(--blue); color: white; border-bottom-right-radius: 5px; margin-left: 8%; }
+.draft { margin: 16px 0; padding: 16px; border: 1px solid var(--line); background: white; border-radius: 16px; }
+.draft h2, .draft h3 { margin: 0; font-size: 1rem; }
+.draft h3 { margin-top: 12px; }
+.draft ul { padding-left: 20px; margin: 7px 0 0; }
+.draft li { padding: 3px 0; line-height: 1.45; }
+.input { margin: 16px 0 12px; }
+.input form { display: grid; gap: 8px; }
+.input label, .draft label { display: block; font-weight: 650; margin-bottom: 3px; }
+.shell textarea { box-sizing: border-box; width: 100%; font: inherit; color: inherit; padding: 10px; background: white; border: 1px solid #a9b5c5; border-radius: 10px; resize: vertical; }
+.shell button { min-height: 44px; border: 1px solid var(--line); border-radius: 10px; background: white; color: inherit; padding: 8px 14px; font: inherit; font-weight: 650; cursor: pointer; }
+.shell button:disabled { opacity: .58; cursor: default; }
+.shell .primary { background: var(--blue); color: white; border-color: transparent; }
+.input .primary { justify-self: end; }
+.voice { display: grid; justify-items: center; gap: 6px; min-inline-size: 0; border: 0; padding: 0; margin: 0 0 14px; }
+.voice > button { min-width: 74px; min-height: 74px; border-radius: 999px; background: var(--blue); color: white; }
+.voice p { margin: 0; }
+.voice audio { max-width: 100%; }
+.voice > button[aria-label]::after { content: 'Tap to speak'; display: block; font-size: .72rem; }
+.shell .review { width: 100%; border-color: #a9b5c5; }
+.reviewActions { display: flex; gap: 8px; flex-wrap: wrap; }
+.local { margin-bottom: 0; text-align: center; }
+.error { color: #842720; }
+@media (max-width: 480px) { .shell { border: 0; border-radius: 0; } }
