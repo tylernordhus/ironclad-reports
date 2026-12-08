@@ -1,13 +1,18 @@
-import { gateway, transcribe } from 'ai'
+import { createGateway, transcribe } from 'ai'
 import { getUserId } from '@/lib/get-user-id'
 import { voiceExtension, voiceMaxBytes } from '@/lib/report-voice'
 
 export async function POST(request) {
   if (!await getUserId()) return Response.json({ error: 'Sign in to transcribe a note.' }, { status: 401 })
   const directKey = process.env.OPENAI_API_KEY
-  const useGateway = Boolean(process.env.AI_GATEWAY_API_KEY || process.env.VERCEL_OIDC_TOKEN || process.env.VERCEL === '1')
-  if (!directKey && !useGateway) {
-    return Response.json({ error: 'Transcription is unavailable. You can still save the original recording.' }, { status: 503 })
+  const gatewayKey = process.env.AI_GATEWAY_API_KEY
+  const requestToken = process.env.VERCEL === '1' ? request.headers.get('x-vercel-oidc-token') : null
+  const oidcToken = requestToken || process.env.VERCEL_OIDC_TOKEN
+  if (!directKey && !gatewayKey && !oidcToken) {
+    return Response.json({
+      error: 'Transcription is unavailable. Your recording can still be played back.',
+      code: 'transcription_credentials_unavailable',
+    }, { status: 503 })
   }
 
   try {
@@ -20,7 +25,10 @@ export async function POST(request) {
     const text = directKey
       ? await transcribeWithOpenAI(audio, extension, directKey)
       : (await transcribe({
-          model: gateway.transcriptionModel('openai/gpt-4o-mini-transcribe'),
+          model: createGateway({
+            apiKey: gatewayKey || oidcToken,
+            ...(gatewayKey ? {} : { headers: { 'ai-gateway-auth-method': 'oidc' } }),
+          }).transcriptionModel('openai/gpt-transcribe'),
           audio: new Uint8Array(await audio.arrayBuffer()),
           abortSignal: AbortSignal.timeout(25000),
           maxRetries: 0,
@@ -33,7 +41,14 @@ export async function POST(request) {
       type: error?.name,
       status: error?.statusCode,
     })
-    return Response.json({ error: 'Transcription failed. Try again or save the original recording.' }, { status: 502 })
+    const upstreamStatus = error?.statusCode
+    const code = upstreamStatus === 401 || upstreamStatus === 403 ? 'transcription_provider_auth'
+      : upstreamStatus === 402 ? 'transcription_provider_credits'
+      : upstreamStatus === 404 ? 'transcription_provider_model'
+      : upstreamStatus === 400 || upstreamStatus === 415 ? 'transcription_audio_rejected'
+      : upstreamStatus === 429 ? 'transcription_provider_limit'
+      : 'transcription_provider_error'
+    return Response.json({ error: 'Transcription failed. You can replay your recording or try again.', code }, { status: 502 })
   }
 }
 
