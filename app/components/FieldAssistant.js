@@ -3,7 +3,6 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import ReportVoiceNote from './ReportVoiceNote'
-import SafariDictation, { safariSpeechRecognition } from './SafariDictation'
 import styles from './FieldAssistant.module.css'
 
 const emptyDraft = { turns: [], activities: [], concerns: [], reviewText: null }
@@ -20,7 +19,7 @@ function reportText({ activities, concerns }) {
   return lines.join('\n')
 }
 
-export default function FieldAssistant({ projectId, projectName, userId, preferRecorder }) {
+export default function FieldAssistant({ projectId, projectName, userId }) {
   const [date, setDate] = useState('')
   const [draft, setDraft] = useState(emptyDraft)
   const [text, setText] = useState('')
@@ -30,11 +29,9 @@ export default function FieldAssistant({ projectId, projectName, userId, preferR
   const [busy, setBusy] = useState(false)
   const [voiceBusy, setVoiceBusy] = useState(false)
   const [recording, setRecording] = useState(null)
-  const [useSafariDictation, setUseSafariDictation] = useState(false)
-
-  useEffect(() => {
-    setUseSafariDictation(!preferRecorder && Boolean(safariSpeechRecognition()))
-  }, [preferRecorder])
+  const [voiceNotes, setVoiceNotes] = useState([])
+  const [voiceError, setVoiceError] = useState('')
+  const voiceRoute = `/api/projects/${encodeURIComponent(projectId)}/voice-notes`
   const cacheKey = date ? `ironclad-field-assistant:${userId}:${projectId}:${date}` : ''
 
   useEffect(() => {
@@ -61,6 +58,47 @@ export default function FieldAssistant({ projectId, projectName, userId, preferR
     }
   }, [cacheKey, draft, text])
 
+  useEffect(() => {
+    if (!date) return
+    const controller = new AbortController()
+    fetch(`${voiceRoute}?date=${encodeURIComponent(date)}`, { signal: controller.signal })
+      .then(async response => {
+        if (!response.ok) throw new Error('Could not load saved voice notes.')
+        const { notes } = await response.json()
+        setVoiceNotes(current => [...new Map([...notes, ...current].map(note => [note.id, note])).values()])
+      })
+      .catch(failure => {
+        if (!controller.signal.aborted) setVoiceError(failure.message)
+      })
+    return () => controller.abort()
+  }, [date, voiceRoute])
+
+  async function archiveRecording(body, captureId) {
+    body.set('capture_id', captureId)
+    body.set('work_date', date)
+    const response = await fetch(voiceRoute, { method: 'POST', body })
+    const result = await response.json().catch(() => ({}))
+    if (result.note?.stored_at) {
+      setVoiceNotes(current => [...current.filter(note => note.id !== result.note.id), result.note]
+        .sort((left, right) => left.created_at.localeCompare(right.created_at)))
+    }
+    return { ...result, ok: response.ok }
+  }
+
+  async function retrySavedVoiceNote(note) {
+    setVoiceError('')
+    setVoiceBusy(true)
+    try {
+      const result = await archiveRecording(new FormData(), note.id)
+      if (!result.ok || !result.text) throw new Error(result.error || 'Could not transcribe this recording.')
+      await sendNote(result.text, note.id)
+    } catch (failure) {
+      setVoiceError(failure.message)
+    } finally {
+      setVoiceBusy(false)
+    }
+  }
+
   async function updateDraft(turns, review) {
     const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/field-assistant`, {
       method: 'POST',
@@ -77,10 +115,10 @@ export default function FieldAssistant({ projectId, projectName, userId, preferR
     return result
   }
 
-  async function sendNote(input) {
+  async function sendNote(input, captureId) {
     const note = input.trim()
-    if (!date || busy || !note) return
-    if (/^(?:please )?finalize (?:today[’']s|the) (?:daily )?report[.!]?$/i.test(note)) {
+    if (!date || busy || !note || (captureId && draft.turns.some(turn => turn.captureId === captureId))) return
+    if (!captureId && /^(?:please )?finalize (?:today[’']s|the) (?:daily )?report[.!]?$/i.test(note)) {
       if (!draft.turns.length) {
         setError('Add an observation before reviewing the report.')
         return
@@ -92,10 +130,10 @@ export default function FieldAssistant({ projectId, projectName, userId, preferR
     setBusy(true)
     setError('')
     setText(note)
-    const turns = [...draft.turns, { note }]
+    const turns = [...draft.turns, { note, captureId }]
     try {
       const { reply, activities, concerns } = await updateDraft(turns, false)
-      turns[turns.length - 1] = { note, reply }
+      turns[turns.length - 1] = { note, reply, captureId }
       setDraft({ turns, activities, concerns, reviewText: null })
       setText('')
     } catch (failure) {
@@ -187,26 +225,17 @@ export default function FieldAssistant({ projectId, projectName, userId, preferR
             </section>
           )}
           <div className={styles.input}>
-            {useSafariDictation ? (
-              <SafariDictation
-                className={styles.voice}
-                disabled={!date || busy || Boolean(text.trim())}
-                onBusyChange={setVoiceBusy}
-                onUseText={transcript => { void sendNote(transcript) }}
-                onUseRecorder={() => setUseSafariDictation(false)}
-              />
-            ) : <ReportVoiceNote
+            <ReportVoiceNote
               conversation
+              archiveRecording={archiveRecording}
               className={styles.voice}
               note={recording}
               setNote={setRecording}
               onBusyChange={setVoiceBusy}
               disabled={!date || busy || Boolean(text.trim())}
-              onUseText={transcript => { setRecording(null); void sendNote(transcript) }}
-            />}
-            {preferRecorder && !useSafariDictation && (
-              <p className={styles.local}>Tap Finish recording when you’re done speaking.</p>
-            )}
+              onUseText={(transcript, captureId) => { setRecording(null); void sendNote(transcript, captureId) }}
+            />
+            <p className={styles.local}>Tap Finish recording when you’re done speaking. The original is saved privately.</p>
             <form onSubmit={event => { event.preventDefault(); void sendNote(text) }}>
               <label htmlFor="field-note">Type a note</label>
               <textarea id="field-note" rows={2} maxLength={4000} value={text}
@@ -216,6 +245,29 @@ export default function FieldAssistant({ projectId, projectName, userId, preferR
               </button>
             </form>
           </div>
+          {(voiceNotes.length > 0 || voiceError) && (
+            <section className={styles.draft} aria-label="Private voice notes">
+              <h2>Private voice notes</h2>
+              {voiceNotes.map(note => {
+                const inConversation = draft.turns.some(turn => turn.captureId === note.id)
+                return (
+                  <details key={note.id}>
+                    <summary>{new Date(note.created_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} recording</summary>
+                    <audio controls preload="none" src={`${voiceRoute}/${note.id}/audio`} style={{ width: '100%' }} />
+                    {note.transcript ? <p>{note.transcript}</p> : <p>Transcription pending.</p>}
+                    {!inConversation && (
+                      <button type="button" disabled={busy || voiceBusy || Boolean(text.trim())}
+                        onClick={() => note.transcript ? sendNote(note.transcript, note.id) : retrySavedVoiceNote(note)}>
+                        {note.transcript ? 'Add transcript to conversation' : 'Retry transcription'}
+                      </button>
+                    )}
+                    {note.report_id && <p><Link href={`/reports/${note.report_id}`}>Open linked daily report</Link></p>}
+                  </details>
+                )
+              })}
+              {voiceError && <p role="alert">{voiceError}</p>}
+            </section>
+          )}
           {error && <p role="alert" className={styles.error}>{error}</p>}
           <button type="button" className={styles.review}
             disabled={!draft.turns.length || busy || voiceBusy || Boolean(text.trim())}

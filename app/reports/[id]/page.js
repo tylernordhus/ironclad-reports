@@ -5,6 +5,7 @@ import { notFound } from 'next/navigation'
 import { voiceBucket } from '@/lib/report-voice'
 import { getUserId } from '@/lib/get-user-id'
 import { getAccessibleReportById } from '@/lib/report-access'
+import { fieldVoiceNoteFields } from '@/lib/field-voice-notes'
 
 const supabase = createClient(
   process.env.SUPABASE_URL,
@@ -23,6 +24,12 @@ export default async function ReportDetail({ params }) {
   const userId = await getUserId()
   const { report } = await getAccessibleReportById(supabase, { reportId: params.id, userId })
   if (!report) notFound()
+
+  const archive = report.user_id === userId && report.project_id
+    ? await supabase.from('field_voice_notes').select(fieldVoiceNoteFields)
+      .eq('report_id', report.id).eq('inspector_user_id', userId).not('stored_at', 'is', null)
+      .order('created_at')
+    : { data: [] }
 
   const voiceUrl = report.voice_audio_path
     ? (await supabase.storage.from(voiceBucket).createSignedUrl(report.voice_audio_path, 900)).data?.signedUrl
@@ -82,6 +89,18 @@ export default async function ReportDetail({ params }) {
               {report.voice_transcript && <Field label="Original transcript" value={report.voice_transcript} />}
               {report.voice_ai_rewrite && <Field label="AI rewrite" value={report.voice_ai_rewrite} />}
             </details>
+          )}
+          {archive.data?.length > 0 && (
+            <section aria-label="Private voice notes" style={{ marginBottom: '1.2rem' }}>
+              <h2 style={{ fontSize: '1rem' }}>Private voice notes</h2>
+              {archive.data.map(note => (
+                <details key={note.id}>
+                  <summary><time dateTime={note.created_at}>{formatDate(note.work_date)} · {note.created_at.slice(11, 16)} UTC</time></summary>
+                  <audio controls preload="none" src={`/api/projects/${note.project_id}/voice-notes/${note.id}/audio`} style={{ width: '100%' }} />
+                  <p style={{ whiteSpace: 'pre-wrap' }}>{note.transcript || 'Transcription pending.'}</p>
+                </details>
+              ))}
+            </section>
           )}
           <Field label="Equipment Used" value={report.equipment_used} />
           <Field label="Safety / Issues" value={report.safety_issues} />

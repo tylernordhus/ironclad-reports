@@ -21,7 +21,6 @@ export default async function FieldAssistantPage({ params }) {
       projectId={String(project.id)}
       projectName={project.project_name}
       userId={userId}
-      preferRecorder={Boolean(process.env.AI_GATEWAY_API_KEY || process.env.OPENAI_API_KEY)}
     />
   )
 }

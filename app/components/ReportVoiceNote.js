@@ -6,7 +6,7 @@ import { voiceExtension, voiceMaxBytes } from '@/lib/report-voice'
 
 const maxDuration = 60000
 
-export default function ReportVoiceNote({ note, setNote, onUseText, onBusyChange, disabled, conversation = false, className }) {
+export default function ReportVoiceNote({ note, setNote, onUseText, onBusyChange, disabled, conversation = false, className, archiveRecording }) {
   const active = useRef(null)
   const mounted = useRef(false)
   const [status, setStatus] = useState('')
@@ -66,7 +66,7 @@ export default function ReportVoiceNote({ note, setNote, onUseText, onBusyChange
           setError('The recording could not be saved. Try a shorter clip.')
           return
         }
-        const recording = { audio, transcript: '', rewrite: '' }
+        const recording = { audio, transcript: '', rewrite: '', captureId: archiveRecording ? crypto.randomUUID() : undefined }
         setNote(recording)
         void makeDraft(recording)
       }
@@ -92,11 +92,18 @@ export default function ReportVoiceNote({ note, setNote, onUseText, onBusyChange
     try {
       const body = new FormData()
       body.append('audio', recording.audio)
-      const response = await fetch('/api/reports/transcribe', { method: 'POST', body })
-      const result = await response.json()
-      if (!response.ok || !result.text) throw new Error(result.error || 'Transcription failed.')
+      const result = archiveRecording
+        ? await archiveRecording(body, recording.captureId)
+        : await fetch('/api/reports/transcribe', { method: 'POST', body }).then(async response => ({
+          ...await response.json(), ok: response.ok,
+        }))
+      const archived = Boolean(result.note?.stored_at)
+      setNote({ ...recording, archived, transcript: result.text || '' })
+      if (!result.ok || !result.text) {
+        const message = result.error || 'Transcription failed.'
+        throw new Error(archived ? `Recording saved privately. ${message}` : message)
+      }
       transcript = result.text
-      setNote({ ...recording, transcript })
     } catch (err) {
       setError(err.message)
       setStatus('')
@@ -105,7 +112,7 @@ export default function ReportVoiceNote({ note, setNote, onUseText, onBusyChange
 
     if (conversation) {
       setStatus('')
-      onUseText(transcript)
+      onUseText(transcript, recording.captureId)
       return
     }
 
@@ -141,15 +148,15 @@ export default function ReportVoiceNote({ note, setNote, onUseText, onBusyChange
       ) : (
         !note && <button type="button" onClick={record} disabled={!!status} style={conversation ? undefined : voiceButtonStyle} aria-label={conversation ? 'Tap to speak' : undefined}>{conversation ? <VoiceMicrophone /> : 'Start recording'}</button>
       )}
-      {status && <p role="status">{{ starting: 'Waiting for microphone…', recording: 'Recording…', transcribing: 'Transcribing…', rewriting: 'Rewriting…' }[status]}</p>}
+      {status && <p role="status">{{ starting: 'Waiting for microphone…', recording: 'Recording…', transcribing: archiveRecording ? 'Saving and transcribing…' : 'Transcribing…', rewriting: 'Rewriting…' }[status]}</p>}
       {error && <p role="alert">{error}</p>}
       {note && (
         <details>
           <summary>Recording and transcript</summary>
           {preview && <audio controls src={preview} style={{ display: 'block', width: '100%', margin: '.5rem 0' }} />}
           {note.transcript && <p style={{ whiteSpace: 'pre-wrap' }}>{note.transcript}</p>}
-          {!note.transcript && !status && <button type="button" onClick={() => makeDraft(note)}>Retry transcription</button>}{' '}
-          <button type="button" disabled={!!status} onClick={() => { setNote(null); setError('') }}>Remove attachment</button>
+          {!note.transcript && !status && <button type="button" onClick={() => makeDraft(note)}>{archiveRecording && !note.archived ? 'Retry saving recording' : 'Retry transcription'}</button>}{' '}
+          <button type="button" disabled={!!status} onClick={() => { setNote(null); setError('') }}>{archiveRecording ? 'Close recording' : 'Remove attachment'}</button>
           {!conversation && <p style={{ fontSize: '.85rem' }}>Edit the report text below before saving.</p>}
         </details>
       )}
