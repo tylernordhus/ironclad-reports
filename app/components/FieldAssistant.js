@@ -30,8 +30,11 @@ export default function FieldAssistant({ projectId, projectName, userId }) {
   const [voiceBusy, setVoiceBusy] = useState(false)
   const [recording, setRecording] = useState(null)
   const [voiceNotes, setVoiceNotes] = useState([])
+  const [archiveDate, setArchiveDate] = useState('')
   const [voiceError, setVoiceError] = useState('')
   const voiceRoute = `/api/projects/${encodeURIComponent(projectId)}/voice-notes`
+  const visibleArchiveDate = archiveDate || date
+  const visibleVoiceNotes = voiceNotes.filter(note => note.work_date === visibleArchiveDate)
   const cacheKey = date ? `ironclad-field-assistant:${userId}:${projectId}:${date}` : ''
 
   useEffect(() => {
@@ -59,9 +62,10 @@ export default function FieldAssistant({ projectId, projectName, userId }) {
   }, [cacheKey, draft, text])
 
   useEffect(() => {
-    if (!date) return
+    if (!visibleArchiveDate) return
     const controller = new AbortController()
-    fetch(`${voiceRoute}?date=${encodeURIComponent(date)}`, { signal: controller.signal })
+    setVoiceError('')
+    fetch(`${voiceRoute}?date=${encodeURIComponent(visibleArchiveDate)}`, { signal: controller.signal })
       .then(async response => {
         if (!response.ok) throw new Error('Could not load saved voice notes.')
         const { notes } = await response.json()
@@ -71,11 +75,11 @@ export default function FieldAssistant({ projectId, projectName, userId }) {
         if (!controller.signal.aborted) setVoiceError(failure.message)
       })
     return () => controller.abort()
-  }, [date, voiceRoute])
+  }, [visibleArchiveDate, voiceRoute])
 
-  async function archiveRecording(body, captureId) {
+  async function archiveRecording(body, captureId, capturedDate = date) {
     body.set('capture_id', captureId)
-    body.set('work_date', date)
+    body.set('work_date', capturedDate)
     const response = await fetch(voiceRoute, { method: 'POST', body })
     const result = await response.json().catch(() => ({}))
     if (result.note?.stored_at) {
@@ -89,9 +93,9 @@ export default function FieldAssistant({ projectId, projectName, userId }) {
     setVoiceError('')
     setVoiceBusy(true)
     try {
-      const result = await archiveRecording(new FormData(), note.id)
+      const result = await archiveRecording(new FormData(), note.id, note.work_date)
       if (!result.ok || !result.text) throw new Error(result.error || 'Could not transcribe this recording.')
-      await sendNote(result.text, note.id)
+      if (note.work_date === date) await sendNote(result.text, note.id)
     } catch (failure) {
       setVoiceError(failure.message)
     } finally {
@@ -245,29 +249,31 @@ export default function FieldAssistant({ projectId, projectName, userId }) {
               </button>
             </form>
           </div>
-          {(voiceNotes.length > 0 || voiceError) && (
-            <section className={styles.draft} aria-label="Private voice notes">
-              <h2>Private voice notes</h2>
-              {voiceNotes.map(note => {
-                const inConversation = draft.turns.some(turn => turn.captureId === note.id)
-                return (
-                  <details key={note.id}>
-                    <summary>{new Date(note.created_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} recording</summary>
-                    <audio controls preload="none" src={`${voiceRoute}/${note.id}/audio`} style={{ width: '100%' }} />
-                    {note.transcript ? <p>{note.transcript}</p> : <p>Transcription pending.</p>}
-                    {!inConversation && (
-                      <button type="button" disabled={busy || voiceBusy || Boolean(text.trim())}
-                        onClick={() => note.transcript ? sendNote(note.transcript, note.id) : retrySavedVoiceNote(note)}>
-                        {note.transcript ? 'Add transcript to conversation' : 'Retry transcription'}
-                      </button>
-                    )}
-                    {note.report_id && <p><Link href={`/reports/${note.report_id}`}>Open linked daily report</Link></p>}
-                  </details>
-                )
-              })}
-              {voiceError && <p role="alert">{voiceError}</p>}
-            </section>
-          )}
+          <section className={styles.draft} aria-label="Private voice notes">
+            <h2>Private voice notes</h2>
+            <label htmlFor="voice-notes-date">Recording date</label>
+            <input id="voice-notes-date" type="date" value={visibleArchiveDate} max={date || undefined}
+              onChange={event => setArchiveDate(event.target.value)} />
+            {visibleVoiceNotes.length === 0 && !voiceError && <p>No saved recordings for this date.</p>}
+            {visibleVoiceNotes.map(note => {
+              const inConversation = draft.turns.some(turn => turn.captureId === note.id)
+              return (
+                <details key={note.id}>
+                  <summary>{new Date(note.created_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} recording</summary>
+                  <audio controls preload="none" src={`${voiceRoute}/${note.id}/audio`} style={{ width: '100%' }} />
+                  {note.transcript ? <p>{note.transcript}</p> : <p>Transcription pending.</p>}
+                  {(!note.transcript || (note.work_date === date && !inConversation)) && (
+                    <button type="button" disabled={busy || voiceBusy || Boolean(text.trim())}
+                      onClick={() => note.transcript ? sendNote(note.transcript, note.id) : retrySavedVoiceNote(note)}>
+                      {note.transcript ? 'Add transcript to conversation' : 'Retry transcription'}
+                    </button>
+                  )}
+                  {note.report_id ? <p><Link href={`/reports/${note.report_id}`}>Open linked daily report</Link></p> : <p>Waiting for a matching daily report.</p>}
+                </details>
+              )
+            })}
+            {voiceError && <p role="alert">{voiceError}</p>}
+          </section>
           {error && <p role="alert" className={styles.error}>{error}</p>}
           <button type="button" className={styles.review}
             disabled={!draft.turns.length || busy || voiceBusy || Boolean(text.trim())}

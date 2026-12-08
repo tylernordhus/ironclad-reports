@@ -151,12 +151,12 @@ export default function ReportVoiceNote({ note, setNote, onUseText, onBusyChange
       {status && <p role="status">{{ starting: 'Waiting for microphone…', recording: 'Recording…', transcribing: archiveRecording ? 'Saving and transcribing…' : 'Transcribing…', rewriting: 'Rewriting…' }[status]}</p>}
       {error && <p role="alert">{error}</p>}
       {note && (
-        <details>
+        <details open={archiveRecording && error ? true : undefined}>
           <summary>Recording and transcript</summary>
           {preview && <audio controls src={preview} style={{ display: 'block', width: '100%', margin: '.5rem 0' }} />}
           {note.transcript && <p style={{ whiteSpace: 'pre-wrap' }}>{note.transcript}</p>}
           {!note.transcript && !status && <button type="button" onClick={() => makeDraft(note)}>{archiveRecording && !note.archived ? 'Retry saving recording' : 'Retry transcription'}</button>}{' '}
-          <button type="button" disabled={!!status} onClick={() => { setNote(null); setError('') }}>{archiveRecording ? 'Close recording' : 'Remove attachment'}</button>
+          <button type="button" disabled={!!status} onClick={() => { setNote(null); setError('') }}>{archiveRecording ? (note.archived ? 'Close recording' : 'Discard unsaved recording') : 'Remove attachment'}</button>
           {!conversation && <p style={{ fontSize: '.85rem' }}>Edit the report text below before saving.</p>}
         </details>
       )}
