@@ -27,7 +27,12 @@ export async function POST(request) {
         })).text
     if (!text?.trim()) return Response.json({ error: 'No speech was detected.' }, { status: 422 })
     return Response.json({ text: text.trim() })
-  } catch {
+  } catch (error) {
+    console.error('Daily report transcription failed', {
+      provider: directKey ? 'openai' : 'vercel-gateway',
+      type: error?.name,
+      status: error?.statusCode,
+    })
     return Response.json({ error: 'Transcription failed. Try again or save the original recording.' }, { status: 502 })
   }
 }
