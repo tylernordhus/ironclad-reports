@@ -16,5 +16,12 @@ export default async function FieldAssistantPage({ params }) {
     select: 'id, organization_id, project_name',
   })
   if (error || !project) notFound()
-  return <FieldAssistant projectId={String(project.id)} projectName={project.project_name} userId={userId} />
+  return (
+    <FieldAssistant
+      projectId={String(project.id)}
+      projectName={project.project_name}
+      userId={userId}
+      preferRecorder={Boolean(process.env.AI_GATEWAY_API_KEY || process.env.OPENAI_API_KEY)}
+    />
+  )
 }

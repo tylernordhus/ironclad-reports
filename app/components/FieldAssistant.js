@@ -20,7 +20,7 @@ function reportText({ activities, concerns }) {
   return lines.join('\n')
 }
 
-export default function FieldAssistant({ projectId, projectName, userId }) {
+export default function FieldAssistant({ projectId, projectName, userId, preferRecorder }) {
   const [date, setDate] = useState('')
   const [draft, setDraft] = useState(emptyDraft)
   const [text, setText] = useState('')
@@ -33,8 +33,8 @@ export default function FieldAssistant({ projectId, projectName, userId }) {
   const [useSafariDictation, setUseSafariDictation] = useState(false)
 
   useEffect(() => {
-    setUseSafariDictation(Boolean(safariSpeechRecognition()))
-  }, [])
+    setUseSafariDictation(!preferRecorder && Boolean(safariSpeechRecognition()))
+  }, [preferRecorder])
   const cacheKey = date ? `ironclad-field-assistant:${userId}:${projectId}:${date}` : ''
 
   useEffect(() => {
@@ -204,6 +204,9 @@ export default function FieldAssistant({ projectId, projectName, userId }) {
               disabled={!date || busy || Boolean(text.trim())}
               onUseText={transcript => { setRecording(null); void sendNote(transcript) }}
             />}
+            {preferRecorder && !useSafariDictation && (
+              <p className={styles.local}>Tap Finish recording when you’re done speaking.</p>
+            )}
             <form onSubmit={event => { event.preventDefault(); void sendNote(text) }}>
               <label htmlFor="field-note">Type a note</label>
               <textarea id="field-note" rows={2} maxLength={4000} value={text}
