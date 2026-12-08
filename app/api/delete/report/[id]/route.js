@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js'
 import { recordAuditEvent } from '@/lib/audit-log'
+import { voiceBucket } from '@/lib/report-voice'
 import { getUserId } from '@/lib/get-user-id'
 import { getAccessibleReportById } from '@/lib/report-access'
 
@@ -22,6 +23,11 @@ export async function POST(request, { params }) {
       .eq('id', params.id)
 
     if (error) throw error
+
+    if (report.voice_audio_path) {
+      const result = await supabase.storage.from(voiceBucket).remove([report.voice_audio_path])
+      if (result.error) console.error('Voice attachment cleanup failed:', result.error.message)
+    }
 
     await recordAuditEvent(supabase, {
       organizationId: report.organization_id,

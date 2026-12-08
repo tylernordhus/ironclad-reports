@@ -1,8 +1,11 @@
 import Anthropic from '@anthropic-ai/sdk'
+import { getUserId } from '@/lib/get-user-id'
 
 const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
 
 export async function POST(request) {
+  if (!await getUserId()) return Response.json({ polished: null }, { status: 401 })
+
   try {
     const { text } = await request.json()
     if (!text?.trim()) return Response.json({ polished: null })

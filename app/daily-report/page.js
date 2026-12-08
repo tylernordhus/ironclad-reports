@@ -3,6 +3,7 @@
 export const dynamic = 'force-dynamic'
 
 import { Suspense, useState, useEffect, useRef } from 'react'
+import ReportVoiceNote from '@/app/components/ReportVoiceNote'
 import { useSearchParams, useRouter } from 'next/navigation'
 import {
   FormBackLink,
@@ -29,7 +30,6 @@ function DailyReportInner() {
   const router = useRouter()
   const project_id = searchParams.get('project_id') || ''
   const project_name_param = searchParams.get('project_name') || ''
-  const quickMode = searchParams.get('mode') === 'quick'
 
   const today = new Date().toISOString().split('T')[0]
   const [fields, setFields] = useState({
@@ -38,7 +38,7 @@ function DailyReportInner() {
     crew_count: '',
     work_completed: '',
     equipment_used: '',
-    safety_issues: quickMode ? 'None reported.' : '',
+    safety_issues: '',
     weather: '',
     submitted_by: '',
     weather_delay: false,
@@ -55,8 +55,11 @@ function DailyReportInner() {
   const [newEquipment, setNewEquipment] = useState('')
   const [addingEquipment, setAddingEquipment] = useState(false)
   const [photoEntries, setPhotoEntries] = useState([{ id: 1, label: '' }])
+  const [readingPhoto, setReadingPhoto] = useState(null)
+  const [photoMessage, setPhotoMessage] = useState('')
+  const [voiceNote, setVoiceNote] = useState(null)
+  const [voiceBusy, setVoiceBusy] = useState(false)
   const [submitting, setSubmitting] = useState(false)
-  const [showOptionalFields, setShowOptionalFields] = useState(!quickMode)
   const fileRefs = useRef({})
   const nextPhotoId = useRef(2)
 
@@ -224,6 +227,31 @@ function DailyReportInner() {
     }
   }
 
+  async function readPhoto(entry) {
+    const photo = fileRefs.current[entry.id]?.files?.[0]
+    if (!photo || readingPhoto !== null) return
+    setReadingPhoto(entry.id)
+    setPhotoMessage('')
+    try {
+      const body = new FormData()
+      body.append('photo', photo)
+      const response = await fetch('/api/reports/read-photo', { method: 'POST', body })
+      if (response.status === 413) throw new Error('Choose a photo under 4 MB to read it.')
+      const result = await response.json()
+      if (!response.ok || !result.text) throw new Error(result.error || 'Photo reading failed.')
+      setFields(current => ({
+        ...current,
+        work_completed: [current.work_completed.trim(), result.text].filter(Boolean).join('\n\n'),
+      }))
+      setPhotoEntries(entries => entries.map(item => item.id === entry.id ? { ...item, extracted: true } : item))
+      setPhotoMessage('Photo notes added. Check them against the original before approving.')
+    } catch (error) {
+      setPhotoMessage(error.message)
+    } finally {
+      setReadingPhoto(null)
+    }
+  }
+
   function addPhoto() {
     const id = nextPhotoId.current++
     setPhotoEntries(prev => [...prev, { id, label: '' }])
@@ -250,6 +278,7 @@ function DailyReportInner() {
 
   async function handleSubmit(e) {
     e.preventDefault()
+    if (voiceBusy || readingPhoto !== null || submitting) return
     setSubmitting(true)
 
     const fd = new FormData()
@@ -266,6 +295,12 @@ function DailyReportInner() {
     fd.append('weather_delay_hours', fields.weather_delay ? fields.weather_delay_hours : '')
     fd.append('on_schedule', fields.on_schedule ? 'true' : 'false')
 
+    if (voiceNote) {
+      fd.append('voice_audio', voiceNote.audio)
+      fd.append('voice_transcript', voiceNote.transcript)
+      fd.append('voice_ai_rewrite', voiceNote.rewrite)
+    }
+
     for (const entry of photoEntries) {
       const fileInput = fileRefs.current[entry.id]
       if (fileInput?.files?.[0]) {
@@ -276,11 +311,12 @@ function DailyReportInner() {
 
     try {
       const res = await fetch('/api/submit', { method: 'POST', body: fd })
-      if (!res.ok) throw new Error()
+      if (res.status === 413) throw new Error('This report is too large. Try fewer photos or a shorter recording.')
+      if (!res.ok) throw new Error('The report could not be saved. Try again.')
       const data = await res.json()
       router.push(`/reports/${data.id}`)
-    } catch {
-      alert('Something went wrong. Please try again.')
+    } catch (error) {
+      alert(error.message)
       setSubmitting(false)
     }
   }
@@ -292,127 +328,108 @@ function DailyReportInner() {
       </FormBackLink>
 
       <FormHero
-        eyebrow={quickMode ? 'Quick Submit' : 'Daily Report'}
-        title={quickMode ? 'Quick Daily Report' : 'Daily Report'}
-        subtitle={project_name_param || (quickMode
-          ? 'Fast field entry with the required details up front.'
-          : 'Capture daily work completed, conditions, schedule, and photos.')}
+        title="Daily Report"
+        subtitle={project_name_param}
         accent="#cc3300"
       />
 
-        <div style={{ ...formSectionStyle, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
-          <div>
-            <div style={{ fontWeight: '700', fontSize: '.95rem', color: '#1a1a1a' }}>
-              {quickMode ? 'Quick Submit Mode' : 'Standard Mode'}
-            </div>
-            <div style={{ fontSize: '.82rem', color: '#888', marginTop: '.1rem' }}>
-              {quickMode
-                ? 'Large tap targets with optional fields tucked away until needed.'
-                : 'Full daily report layout with every field visible.'}
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              const params = new URLSearchParams({
-                project_id,
-                project_name: fields.project_name || project_name_param,
-              })
-              if (!quickMode) params.set('mode', 'quick')
-              router.push(`/daily-report?${params.toString()}`)
-            }}
-            style={{
-              padding: '.6rem 1rem',
-              background: quickMode ? '#f3f3f3' : '#1a1a1a',
-              color: quickMode ? '#1a1a1a' : 'white',
-              border: quickMode ? '1px solid #ddd' : 'none',
-              borderRadius: '8px',
-              fontWeight: '700',
-              fontSize: '.85rem',
-              cursor: 'pointer',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            {quickMode ? 'Open Full Form' : 'Open Quick Submit'}
+      <details style={formSectionStyle}>
+        <summary>Use previous report or refresh weather</summary>
+        <p role="status">{prefillLoading ? 'Loading report details…' : prefillNote || weatherSource}</p>
+        <div style={{ display: 'flex', gap: '.75rem', flexWrap: 'wrap' }}>
+          <button type="button" onClick={fetchSmartPrefill} disabled={prefillLoading}>Refresh prefill</button>
+          <button type="button" onClick={handleCopy} disabled={copyState === 'loading' || copyState === 'copied'}>
+            {copyState === 'copied' ? 'Previous report copied' : 'Copy previous report'}
           </button>
         </div>
-
-        <div style={{ ...formSectionStyle, display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '1rem', flexWrap: 'wrap' }}>
-          <div>
-            <div style={{ fontWeight: '600', fontSize: '.9rem', color: '#1a1a1a' }}>Smart Prefill</div>
-            <div style={{ fontSize: '.8rem', color: '#888', marginTop: '.1rem' }}>
-              {prefillLoading ? 'Loading yesterday crew and current weather…' : prefillNote || 'This report will try to prefill crew size, submitter, and weather for the selected date.'}
-            </div>
-            {weatherSource ? (
-              <div style={{ fontSize: '.75rem', color: '#999', marginTop: '.35rem' }}>
-                Weather source: {weatherSource}
-              </div>
-            ) : null}
-          </div>
-          <button
-            type="button"
-            onClick={fetchSmartPrefill}
-            disabled={prefillLoading || !project_id || !fields.report_date}
-            style={{
-              padding: '.55rem 1.1rem',
-              background: '#f3f3f3',
-              color: '#1a1a1a',
-              border: '1px solid #ddd',
-              borderRadius: '6px',
-              fontSize: '.85rem',
-              fontWeight: '600',
-              cursor: prefillLoading ? 'default' : 'pointer',
-              whiteSpace: 'nowrap',
-              opacity: prefillLoading ? 0.7 : 1,
-            }}
-          >
-            {prefillLoading ? 'Refreshing…' : 'Refresh Prefill'}
-          </button>
-        </div>
-
-        {/* Copy Previous Report */}
-        <div style={{ ...formSectionStyle, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '1rem', flexWrap: 'wrap' }}>
-          <div>
-            <div style={{ fontWeight: '600', fontSize: '.9rem', color: '#1a1a1a' }}>Copy Previous Report</div>
-            <div style={{ fontSize: '.8rem', color: '#888', marginTop: '.1rem' }}>
-              {copyState === 'copied' && 'All fields pre-filled — review and edit before submitting.'}
-              {copyState === 'none' && 'No previous report found for this project.'}
-              {(copyState === 'idle' || copyState === 'loading') && 'Pre-fill all fields from your last report on this project.'}
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={handleCopy}
-            disabled={copyState === 'loading' || copyState === 'copied'}
-            style={{
-              padding: '.55rem 1.1rem',
-              background: copyState === 'copied' ? '#e6f4ea' : '#1a1a1a',
-              color: copyState === 'copied' ? '#2d7a3a' : 'white',
-              border: 'none', borderRadius: '6px', fontSize: '.85rem', fontWeight: '600',
-              cursor: copyState === 'loading' || copyState === 'copied' ? 'default' : 'pointer',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            {copyState === 'loading' ? 'Loading...' : copyState === 'copied' ? 'Copied' : 'Copy Previous'}
-          </button>
-        </div>
+        {copyState === 'none' && <p role="status">No previous report found.</p>}
+      </details>
 
         <form onSubmit={handleSubmit}>
-          {quickMode ? (
-            <input name="project_name" type="hidden" value={fields.project_name} />
-          ) : (
+          <ReportVoiceNote
+            key={project_id}
+            note={voiceNote}
+            setNote={setVoiceNote}
+            onBusyChange={setVoiceBusy}
+            disabled={submitting}
+            onUseText={text => setFields(current => ({
+              ...current,
+              work_completed: [current.work_completed.trim(), text].filter(Boolean).join('\n\n'),
+            }))}
+          />
+
+          <details style={formSectionStyle}>
+            <summary>Add photos or read a ticket</summary>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '.75rem' }}>
+              {photoEntries.map((entry, idx) => (
+                <div key={entry.id} style={{ background: '#f9f9f9', borderRadius: '6px', padding: '.75rem', display: 'flex', flexDirection: 'column', gap: '.5rem' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '.5rem' }}>
+                    <span style={{ fontSize: '.8rem', color: '#888', minWidth: '55px' }}>Photo {idx + 1}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      aria-label={`Choose photo ${idx + 1}`}
+                      disabled={readingPhoto !== null || submitting}
+                      onChange={event => {
+                        const selected = event.target.files.length > 0
+                        setPhotoEntries(entries => entries.map(item => item.id === entry.id ? { ...item, selected, extracted: false } : item))
+                      }}
+
+                      ref={el => { fileRefs.current[entry.id] = el }}
+                      style={{ flex: 1, fontSize: '.85rem' }}
+                    />
+                    {photoEntries.length > 1 && (
+                      <button
+                        type="button"
+                        disabled={readingPhoto !== null || submitting}
+                        aria-label={`Remove photo ${idx + 1}`}
+                        onClick={() => removePhoto(entry.id)}
+                        style={{ background: 'none', border: 'none', color: '#cc3300', cursor: 'pointer', fontSize: '1.1rem', lineHeight: 1, padding: '0 .25rem' }}
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                  {entry.selected && (
+                    <button type="button" disabled={readingPhoto !== null || submitting || entry.extracted} onClick={() => readPhoto(entry)}>
+                      {readingPhoto === entry.id ? 'Reading photo…' : entry.extracted ? 'Photo read' : 'Read ticket or form'}
+                    </button>
+                  )}
+                  <input
+                    type="text"
+                    aria-label={`Label for photo ${idx + 1}`}
+                    placeholder="Label (optional) — e.g. South wall framing, Footing pour A3"
+                    value={entry.label}
+                    onChange={e => setPhotoLabel(entry.id, e.target.value)}
+                    style={{ ...inputStyle, fontSize: '.85rem', padding: '.45rem .75rem' }}
+                  />
+                </div>
+              ))}
+              <button
+                type="button"
+                disabled={submitting || readingPhoto !== null}
+                onClick={addPhoto}
+                style={{ padding: '.55rem', background: 'white', border: '1px dashed #ccc', borderRadius: '6px', fontSize: '.85rem', color: '#666', cursor: 'pointer' }}
+              >
+                + Add Another Photo
+              </button>
+            </div>
+            {photoMessage && <p role="status">{photoMessage}</p>}
+          </details>
+
+          {!project_name_param && (
             <div style={fieldStyle}>
-              <label style={labelStyle}>Project Name</label>
-              <input name="project_name" required style={inputStyle} value={fields.project_name} onChange={set('project_name')} placeholder="e.g. Wichita Substation" />
+              <label htmlFor="daily-project-name" style={labelStyle}>Project name</label>
+              <input id="daily-project-name" name="project_name" required style={inputStyle} value={fields.project_name} onChange={set('project_name')} />
             </div>
           )}
           <div style={fieldStyle}>
             <label style={labelStyle}>Report Date</label>
-            <input name="report_date" type="date" required style={{ ...inputStyle, padding: quickMode ? '1rem .95rem' : inputStyle.padding, fontSize: quickMode ? '1rem' : inputStyle.fontSize }} value={fields.report_date} onChange={set('report_date')} />
+            <input name="report_date" type="date" required style={inputStyle} value={fields.report_date} onChange={set('report_date')} />
           </div>
           <div style={fieldStyle}>
             <label style={labelStyle}>Crew Count on Site</label>
-            <input name="crew_count" type="number" required style={{ ...inputStyle, padding: quickMode ? '1rem .95rem' : inputStyle.padding, fontSize: quickMode ? '1rem' : inputStyle.fontSize }} value={fields.crew_count} onChange={set('crew_count')} placeholder="e.g. 8" />
+            <input name="crew_count" type="number" required style={inputStyle} value={fields.crew_count} onChange={set('crew_count')} placeholder="e.g. 8" />
           </div>
 
           {/* Work Completed — with AI Polish */}
@@ -439,17 +456,16 @@ function DailyReportInner() {
             <textarea
               name="work_completed"
               required
-              style={{ ...formTextAreaStyle, minHeight: quickMode ? '180px' : '150px', padding: quickMode ? '1rem' : formTextAreaStyle.padding, fontSize: quickMode ? '1rem' : formTextAreaStyle.fontSize }}
+              style={{ ...formTextAreaStyle, minHeight: '150px' }}
               value={fields.work_completed}
               onChange={set('work_completed')}
               onInput={e => { e.target.style.height = 'auto'; e.target.style.height = e.target.scrollHeight + 'px' }}
-              placeholder={quickMode
-                ? 'What got done today?'
-                : 'Describe what was accomplished today — e.g. Poured footings on grid lines A1-A4, set rebar cages for columns B2-B6, graded pad area for building 3...'}
+              placeholder="Describe what got done today."
             />
           </div>
 
-          {showOptionalFields ? (
+          <details style={formSectionStyle}>
+            <summary>Equipment and schedule</summary>
           <div style={fieldStyle}>
             <label style={labelStyle}>Equipment Used</label>
 
@@ -514,18 +530,6 @@ function DailyReportInner() {
               placeholder="Selected equipment appears here..."
             />
           </div>
-          ) : null}
-          <div style={fieldStyle}>
-            <label style={labelStyle}>Safety / Issues</label>
-            <input name="safety_issues" required style={{ ...inputStyle, padding: quickMode ? '1rem .95rem' : inputStyle.padding, fontSize: quickMode ? '1rem' : inputStyle.fontSize }} value={fields.safety_issues} onChange={set('safety_issues')} placeholder="e.g. None, or describe any incidents" />
-          </div>
-          <div style={fieldStyle}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '.4rem' }}>
-              <label style={{ ...labelStyle, marginBottom: 0 }}>Weather Conditions</label>
-              {weatherLoading && <span style={{ fontSize: '.75rem', color: '#aaa' }}>Fetching weather...</span>}
-            </div>
-            <input name="weather" required style={{ ...inputStyle, padding: quickMode ? '1rem .95rem' : inputStyle.padding, fontSize: quickMode ? '1rem' : inputStyle.fontSize }} value={fields.weather} onChange={set('weather')} placeholder="e.g. Clear, 58°F" />
-          </div>
           {/* Weather Delay */}
           <div style={fieldStyle}>
             <label style={labelStyle}>Weather Delay</label>
@@ -564,13 +568,13 @@ function DailyReportInner() {
                   onClick={() => setFields(f => ({ ...f, on_schedule: opt.value }))}
                   style={{
                     flex: 1,
-                    padding: quickMode ? '.95rem' : '.65rem',
+                    padding: '.65rem',
                     borderRadius: '8px',
                     border: fields.on_schedule === opt.value ? 'none' : '1px solid #ddd',
                     background: fields.on_schedule === opt.value ? (opt.value ? '#2a7a2a' : '#cc3300') : 'white',
                     color: fields.on_schedule === opt.value ? 'white' : '#555',
                     fontWeight: '600',
-                    fontSize: quickMode ? '1rem' : '.9rem',
+                    fontSize: '.9rem',
                     cursor: 'pointer',
                   }}
                 >
@@ -580,99 +584,32 @@ function DailyReportInner() {
             </div>
           </div>
 
+          </details>
+          <div style={fieldStyle}>
+            <label style={labelStyle}>Safety / Issues</label>
+            <input name="safety_issues" required style={inputStyle} value={fields.safety_issues} onChange={set('safety_issues')} placeholder="e.g. None, or describe any incidents" />
+          </div>
+          <div style={fieldStyle}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '.4rem' }}>
+              <label style={{ ...labelStyle, marginBottom: 0 }}>Weather Conditions</label>
+              {weatherLoading && <span style={{ fontSize: '.75rem', color: '#aaa' }}>Fetching weather...</span>}
+            </div>
+            <input name="weather" required style={inputStyle} value={fields.weather} onChange={set('weather')} placeholder="e.g. Clear, 58°F" />
+          </div>
           <div style={fieldStyle}>
             <label style={labelStyle}>Submitted By</label>
-            <input name="submitted_by" required style={{ ...inputStyle, padding: quickMode ? '1rem .95rem' : inputStyle.padding, fontSize: quickMode ? '1rem' : inputStyle.fontSize }} value={fields.submitted_by} onChange={set('submitted_by')} placeholder="Your name" />
+            <input name="submitted_by" required style={inputStyle} value={fields.submitted_by} onChange={set('submitted_by')} placeholder="Your name" />
           </div>
-
-          {quickMode ? (
-            <div style={{ ...formSectionStyle, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
-              <div>
-                <div style={{ fontWeight: '700', fontSize: '.9rem', color: '#1a1a1a' }}>Optional Details</div>
-                <div style={{ fontSize: '.8rem', color: '#888', marginTop: '.1rem' }}>
-                  Equipment and photos stay hidden until you need them.
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowOptionalFields(value => !value)}
-                style={{
-                  padding: '.6rem 1rem',
-                  background: showOptionalFields ? '#1a1a1a' : '#f3f3f3',
-                  color: showOptionalFields ? 'white' : '#1a1a1a',
-                  border: showOptionalFields ? 'none' : '1px solid #ddd',
-                  borderRadius: '8px',
-                  fontWeight: '700',
-                  fontSize: '.85rem',
-                  cursor: 'pointer',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                {showOptionalFields ? 'Hide Optional Fields' : 'Show Optional Fields'}
-              </button>
-            </div>
-          ) : null}
-
-          {/* Photos with labels */}
-          {showOptionalFields ? (
-          <div style={fieldStyle}>
-            <label style={labelStyle}>
-              Photos <span style={{ fontWeight: '400', color: '#888', fontSize: '.9rem' }}>(optional)</span>
-            </label>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '.75rem' }}>
-              {photoEntries.map((entry, idx) => (
-                <div key={entry.id} style={{ background: '#f9f9f9', borderRadius: '6px', padding: '.75rem', display: 'flex', flexDirection: 'column', gap: '.5rem' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '.5rem' }}>
-                    <span style={{ fontSize: '.8rem', color: '#888', minWidth: '55px' }}>Photo {idx + 1}</span>
-                    <input
-                      type="file"
-                      accept="image/*"
-
-                      ref={el => { fileRefs.current[entry.id] = el }}
-                      style={{ flex: 1, fontSize: '.85rem' }}
-                    />
-                    {photoEntries.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() => removePhoto(entry.id)}
-                        style={{ background: 'none', border: 'none', color: '#cc3300', cursor: 'pointer', fontSize: '1.1rem', lineHeight: 1, padding: '0 .25rem' }}
-                      >
-                        ×
-                      </button>
-                    )}
-                  </div>
-                  <input
-                    type="text"
-                    placeholder="Label (optional) — e.g. South wall framing, Footing pour A3"
-                    value={entry.label}
-                    onChange={e => setPhotoLabel(entry.id, e.target.value)}
-                    style={{ ...inputStyle, fontSize: '.85rem', padding: '.45rem .75rem' }}
-                  />
-                </div>
-              ))}
-              <button
-                type="button"
-                onClick={addPhoto}
-                style={{ padding: '.55rem', background: 'white', border: '1px dashed #ccc', borderRadius: '6px', fontSize: '.85rem', color: '#666', cursor: 'pointer' }}
-              >
-                + Add Another Photo
-              </button>
-            </div>
-          </div>
-          ) : null}
 
           <button
             type="submit"
-            disabled={submitting}
+            disabled={submitting || voiceBusy || readingPhoto !== null}
             style={{
               ...formSubmitButtonStyle,
               opacity: submitting ? 0.7 : 1,
-              padding: quickMode ? '1.05rem 1.2rem' : formSubmitButtonStyle.padding,
-              fontSize: quickMode ? '1.05rem' : formSubmitButtonStyle.fontSize,
-              borderRadius: quickMode ? '10px' : formSubmitButtonStyle.borderRadius,
             }}
           >
-            {submitting ? 'Submitting...' : quickMode ? 'Quick Submit Daily Report' : 'Submit Daily Report'}
+            {submitting ? 'Saving…' : 'Save and review'}
           </button>
         </form>
     </FormPage>

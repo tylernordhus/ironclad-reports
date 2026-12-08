@@ -184,21 +184,6 @@ export default async function ProjectDetail({ params }) {
         }}>
           + Daily Report
         </Link> : null}
-        {showDailyReports ? <Link href={'/daily-report?project_id=' + project.id + '&project_name=' + encodeURIComponent(project.project_name) + '&mode=quick'} style={{
-          flex: 1,
-          minWidth: '140px',
-          padding: '.8rem 1rem',
-          background: '#fff4ef',
-          color: '#cc3300',
-          border: '1px solid #f1c8ba',
-          borderRadius: '6px',
-          textDecoration: 'none',
-          fontWeight: '700',
-          fontSize: '.9rem',
-          textAlign: 'center'
-        }}>
-          Quick Submit
-        </Link> : null}
         {showPourLogs ? <Link href={'/pour-log-select?project_id=' + project.id + '&project_name=' + encodeURIComponent(project.project_name)} style={{
           flex: 1,
           minWidth: '140px',

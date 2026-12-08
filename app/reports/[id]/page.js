@@ -1,6 +1,8 @@
 import { createClient } from '@supabase/supabase-js'
 import Link from 'next/link'
+import DailyReportApproval from '@/app/components/DailyReportApproval'
 import { notFound } from 'next/navigation'
+import { voiceBucket } from '@/lib/report-voice'
 import { getUserId } from '@/lib/get-user-id'
 import { getAccessibleReportById } from '@/lib/report-access'
 
@@ -21,6 +23,25 @@ export default async function ReportDetail({ params }) {
   const userId = await getUserId()
   const { report } = await getAccessibleReportById(supabase, { reportId: params.id, userId })
   if (!report) notFound()
+
+  const voiceUrl = report.voice_audio_path
+    ? (await supabase.storage.from(voiceBucket).createSignedUrl(report.voice_audio_path, 900)).data?.signedUrl
+    : null
+
+  const reportText = [
+    ['Project', report.project_name],
+    ['Report date', report.report_date],
+    ['Inspector', report.submitted_by],
+    ['Crew count', report.crew_count],
+    ['Weather', report.weather],
+    ['Weather delay', report.weather_delay ? (report.weather_delay_hours ? `${report.weather_delay_hours} hours` : 'Yes') : 'No'],
+    ['Schedule', report.on_schedule === false ? 'Behind Schedule' : 'On Schedule'],
+    ['Work completed', report.work_completed],
+    ['Equipment used', report.equipment_used],
+    ['Safety / issues', report.safety_issues],
+  ].filter(([, value]) => value != null && value !== '')
+    .map(([label, value]) => `${label}: ${value}`)
+    .join('\n\n')
 
   return (
     <main style={{ maxWidth: '700px', margin: '0 auto', padding: '2rem' }}>
@@ -54,6 +75,14 @@ export default async function ReportDetail({ params }) {
             highlight={report.on_schedule === false ? 'red' : 'green'}
           />
           <Field label="Work Completed Today" value={report.work_completed} />
+          {report.voice_audio_path && (
+            <details style={{ marginBottom: '1.2rem' }}>
+              <summary>Original voice note and AI drafts</summary>
+              {voiceUrl ? <audio controls preload="none" src={voiceUrl} style={{ width: '100%' }} /> : <p>Recording unavailable.</p>}
+              {report.voice_transcript && <Field label="Original transcript" value={report.voice_transcript} />}
+              {report.voice_ai_rewrite && <Field label="AI rewrite" value={report.voice_ai_rewrite} />}
+            </details>
+          )}
           <Field label="Equipment Used" value={report.equipment_used} />
           <Field label="Safety / Issues" value={report.safety_issues} />
 
@@ -82,6 +111,17 @@ export default async function ReportDetail({ params }) {
                 })}
               </div>
             </div>
+          )}
+
+          {report.report_revision != null && (
+            <DailyReportApproval
+              key={`${report.report_revision}-${Boolean(report.inspector_approved_at)}`}
+              id={report.id}
+              revision={report.report_revision}
+              approved={Boolean(report.inspector_approved_at)}
+              canApprove={report.user_id === userId}
+              reportText={reportText}
+            />
           )}
 
           <div style={{ display: 'flex', gap: '1rem', marginTop: '2rem', flexWrap: 'wrap' }}>

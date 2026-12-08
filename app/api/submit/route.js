@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { createClient } from '@supabase/supabase-js'
 import sharp from 'sharp'
 import { recordAuditEvent } from '@/lib/audit-log'
@@ -6,6 +7,7 @@ import {
   getDailyReportInputFromFormData,
   normalizeDailyReportPayload,
 } from '@/lib/daily-reports'
+import { voiceBucket, voiceExtension, voiceMaxBytes } from '@/lib/report-voice'
 import { getUserId } from '@/lib/get-user-id'
 import { getCreateProjectContext } from '@/lib/project-access'
 
@@ -16,12 +18,22 @@ const supabase = createClient(
 
 export async function POST(request) {
   try {
-    const formData = await request.formData()
     const user_id = await getUserId()
     if (!user_id) {
       return new Response('Unauthorized', { status: 401 })
     }
 
+    const formData = await request.formData()
+    const audio = formData.get('voice_audio')
+    const extension = voiceExtension(audio?.type)
+    const transcript = formData.get('voice_transcript') || null
+    const rewrite = formData.get('voice_ai_rewrite') || null
+    if (
+      (audio && (!extension || !audio.size || audio.size > voiceMaxBytes)) ||
+      [transcript, rewrite].some(value => value && (typeof value !== 'string' || value.length > 20000))
+    ) {
+      return new Response('Invalid voice note.', { status: 400 })
+    }
     const payload = normalizeDailyReportPayload(getDailyReportInputFromFormData(formData))
     const project_id = payload.project_id
     const { project, organizationId: organization_id, error: projectError } = await getCreateProjectContext(supabase, {
@@ -67,18 +79,40 @@ export async function POST(request) {
       }
     }
 
+    let voicePath = null
+    if (audio) {
+      voicePath = `${user_id}/${randomUUID()}.${extension}`
+      const { error } = await supabase.storage.from(voiceBucket).upload(voicePath, audio, {
+        contentType: audio.type.split(';')[0].toLowerCase(),
+      })
+      if (error) throw error
+    }
+
     const { data: inserted, error: dbError } = await supabase
       .from('reports')
-      .insert(buildDailyReportInsert(payload, {
-        userId: user_id,
-        organizationId: organization_id,
-        photoUrls: photo_urls,
-        photoLabels: photo_labels,
-      }))
+      .insert({
+        ...buildDailyReportInsert(payload, {
+          userId: user_id,
+          organizationId: organization_id,
+          photoUrls: photo_urls,
+          photoLabels: photo_labels,
+        }),
+        ...(voicePath ? {
+          voice_audio_path: voicePath,
+          voice_transcript: transcript,
+          voice_ai_rewrite: rewrite,
+        } : {}),
+      })
       .select()
       .single()
 
-    if (dbError) throw dbError
+    if (dbError) {
+      if (voicePath) {
+        const { error } = await supabase.storage.from(voiceBucket).remove([voicePath])
+        if (error) console.error('Voice attachment cleanup failed:', error.message)
+      }
+      throw dbError
+    }
 
     await recordAuditEvent(supabase, {
       organizationId: organization_id,
