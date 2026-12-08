@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import ReportVoiceNote from './ReportVoiceNote'
 import styles from './FieldAssistant.module.css'
 
@@ -20,12 +21,18 @@ function reportText({ activities, concerns }) {
 }
 
 export default function FieldAssistant({ projectId, projectName, userId }) {
+  const router = useRouter()
   const [date, setDate] = useState('')
   const [draft, setDraft] = useState(emptyDraft)
   const [text, setText] = useState('')
   const [error, setError] = useState('')
   const [copyStatus, setCopyStatus] = useState('')
   const [reviewing, setReviewing] = useState(false)
+  const [inspector, setInspector] = useState('')
+  const [approval, setApproval] = useState(null)
+  const [approvalError, setApprovalError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const approvalRoute = `/api/projects/${encodeURIComponent(projectId)}/field-assistant/approve`
   const [busy, setBusy] = useState(false)
   const [voiceBusy, setVoiceBusy] = useState(false)
   const [recording, setRecording] = useState(null)
@@ -42,9 +49,10 @@ export default function FieldAssistant({ projectId, projectName, userId }) {
     try {
       const cached = sessionStorage.getItem(`ironclad-field-assistant:${userId}:${projectId}:${localDate}`)
       if (cached) {
-        const { pendingNote, ...savedDraft } = JSON.parse(cached)
+        const { pendingNote, inspectorName, ...savedDraft } = JSON.parse(cached)
         setDraft({ ...emptyDraft, ...savedDraft })
         if (typeof pendingNote === 'string') setText(pendingNote)
+        if (typeof inspectorName === 'string') setInspector(inspectorName)
       }
     } catch {
       // The session can continue when browser storage is unavailable.
@@ -55,11 +63,11 @@ export default function FieldAssistant({ projectId, projectName, userId }) {
   useEffect(() => {
     if (!cacheKey) return
     try {
-      sessionStorage.setItem(cacheKey, JSON.stringify({ ...draft, pendingNote: text }))
+      sessionStorage.setItem(cacheKey, JSON.stringify({ ...draft, pendingNote: text, inspectorName: inspector }))
     } catch {
       // Keep the current draft open even if storage is full or disabled.
     }
-  }, [cacheKey, draft, text])
+  }, [cacheKey, draft, text, inspector])
 
   useEffect(() => {
     if (!visibleArchiveDate) return
@@ -76,6 +84,52 @@ export default function FieldAssistant({ projectId, projectName, userId }) {
       })
     return () => controller.abort()
   }, [visibleArchiveDate, voiceRoute])
+
+  useEffect(() => {
+    if (!reviewing || !date) return
+    const controller = new AbortController()
+    setApproval(null)
+    setApprovalError('')
+    fetch(`${approvalRoute}?date=${encodeURIComponent(date)}`, { signal: controller.signal })
+      .then(async response => {
+        const result = await response.json()
+        if (!response.ok) throw new Error(result.error || 'Could not check the daily report.')
+        if (controller.signal.aborted) return
+        setApproval(result)
+        if (result.inspector) setInspector(current => current || result.inspector)
+      })
+      .catch(error => {
+        if (!controller.signal.aborted) setApprovalError(error.message)
+      })
+    return () => controller.abort()
+  }, [approvalRoute, reviewing, date])
+
+  async function approveAndSave() {
+    if (saving || !['new', 'draft'].includes(approval?.status)) return
+    setSaving(true)
+    setApprovalError('')
+    try {
+      const response = await fetch(approvalRoute, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          date,
+          text: draft.reviewText,
+          inspector,
+          expected: approval.status === 'draft' ? { id: String(approval.id), revision: approval.revision } : null,
+        }),
+      })
+      const result = await response.json().catch(() => ({}))
+      if (!response.ok) {
+        if (result.reportId) setApproval({ status: 'already_approved', id: result.reportId })
+        throw new Error(result.error || 'Could not save the report. Please try again.')
+      }
+      router.push(`/reports/${encodeURIComponent(result.id)}#report-export-heading`)
+    } catch (error) {
+      setApprovalError(error.message)
+      setSaving(false)
+    }
+  }
 
   async function archiveRecording(body, captureId, capturedDate = date) {
     body.set('capture_id', captureId)
@@ -200,12 +254,31 @@ export default function FieldAssistant({ projectId, projectName, userId }) {
             id="report-review"
             rows={10}
             value={draft.reviewText}
+            disabled={saving}
             onChange={event => setDraft({ ...draft, reviewText: event.target.value })}
           />
-          <p>Your draft is open for edits. Copy it when you’re ready.</p>
+          {['new', 'draft'].includes(approval?.status) && (
+            <>
+              {approval.status === 'draft' && <p>Approval will replace the activity text in your existing draft.</p>}
+              <label htmlFor="report-inspector">Inspector name</label>
+              <input id="report-inspector" value={inspector} maxLength={120} disabled={saving}
+                onChange={event => setInspector(event.target.value)} />
+            </>
+          )}
+          {approval?.error && <p role="alert">{approval.error}</p>}
+          {approvalError && <p role="alert">{approvalError}</p>}
+          {!approval && !approvalError && <p role="status">Checking for an existing daily report…</p>}
           <div className={styles.reviewActions}>
-            <button type="button" onClick={() => setReviewing(false)}>Back to conversation</button>
-            <button type="button" className={styles.primary} disabled={!draft.reviewText?.trim()} onClick={copyDraft}>Copy draft</button>
+            <button type="button" disabled={saving} onClick={() => setReviewing(false)}>Back to conversation</button>
+            {approval?.status === 'already_approved' ? (
+              <Link href={`/reports/${approval.id}#report-export-heading`}>Open approved report</Link>
+            ) : ['new', 'draft'].includes(approval?.status) && (
+              <button type="button" className={styles.primary}
+                disabled={saving || !draft.reviewText?.trim() || !inspector.trim()} onClick={approveAndSave}>
+                {saving ? 'Saving…' : 'Approve and save'}
+              </button>
+            )}
+            <button type="button" disabled={saving || !draft.reviewText?.trim()} onClick={copyDraft}>Copy draft</button>
           </div>
           {copyStatus && <p role="status">{copyStatus}</p>}
         </section>

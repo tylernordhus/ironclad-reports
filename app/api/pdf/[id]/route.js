@@ -21,22 +21,26 @@ function formatDate(dateStr) {
 }
 
 function wrapText(text, maxChars) {
-  const words = String(text || '-').split(' ')
-  const lines = []
-  let line = ''
-  for (const word of words) {
-    if ((line + word).length > maxChars) {
-      if (line) lines.push(line.trim())
-      line = word + ' '
-    } else {
-      line += word + ' '
+  return String(text || '-').split(/\r?\n/).flatMap(paragraph => {
+    const words = paragraph.trim().split(/\s+/)
+    const lines = []
+    let line = ''
+    for (const original of words) {
+      let word = original
+      if (line && line.length + word.length + 1 > maxChars) {
+        lines.push(line)
+        line = ''
+      }
+      while (word.length > maxChars) {
+        lines.push(word.slice(0, maxChars))
+        word = word.slice(maxChars)
+      }
+      if (word) line = line ? `${line} ${word}` : word
     }
-  }
-  if (line.trim()) lines.push(line.trim())
-  return lines.length ? lines : ['-']
+    if (line || !lines.length) lines.push(line)
+    return lines
+  })
 }
-
-
 
 export async function GET(request, { params }) {
   if (request.nextUrl.searchParams.has('mobile_v')) {
@@ -143,22 +147,24 @@ export async function GET(request, { params }) {
   }
 
   function drawParagraphBlock(page, label, value, y, maxChars = 84) {
-    let currentY = drawSectionBar(page, label, y)
-    page.drawRectangle({
-      x: margin,
-      y: currentY - 12,
-      width: W - margin * 2,
-      height: 12,
-      color: COLORS.card,
-    })
-    currentY -= 6
-    const lines = wrapText(value, maxChars)
-    for (const line of lines) {
-      page.drawText(line, { x: margin + 12, y: currentY, size: 10.5, font, color: COLORS.body })
+    function continueOnNewPage() {
+      drawFooter(page, formatDate(report.report_date))
+      page = addPage('DAILY FIELD REPORT', report.project_name || 'Project')
+      return H - 104
+    }
+
+    if (y < 90) y = continueOnNewPage()
+    let currentY = drawSectionBar(page, label, y) - 6
+    for (const line of wrapText(value, maxChars)) {
+      if (currentY < 48) {
+        const nextY = continueOnNewPage()
+        currentY = drawSectionBar(page, `${label} (CONTINUED)`, nextY) - 6
+      }
+      if (line) page.drawText(line, { x: margin + 12, y: currentY, size: 10.5, font, color: COLORS.body })
       currentY -= 15
     }
     page.drawLine({ start: { x: margin, y: currentY - 4 }, end: { x: W - margin, y: currentY - 4 }, thickness: 0.7, color: COLORS.line })
-    return currentY - 18
+    return { page, y: currentY - 18 }
   }
 
   const page1 = addPage('DAILY FIELD REPORT', report.project_name || 'Project')
@@ -173,7 +179,7 @@ export async function GET(request, { params }) {
   const cardW = (W - margin * 2 - 16) / 3
   drawMetricCard(page1, margin, y - 54, cardW, 'Submitted By', report.submitted_by, COLORS.brand)
   drawMetricCard(page1, margin + cardW + 8, y - 54, cardW, 'Crew On Site', report.crew_count, COLORS.brand)
-  drawMetricCard(page1, margin + (cardW + 8) * 2, y - 54, cardW, 'Schedule', report.on_schedule === false ? 'Behind Schedule' : 'On Schedule', report.on_schedule === false ? rgb(0.75, 0.15, 0.15) : COLORS.success)
+  drawMetricCard(page1, margin + (cardW + 8) * 2, y - 54, cardW, 'Schedule', report.on_schedule == null ? '—' : report.on_schedule ? 'On Schedule' : 'Behind Schedule', report.on_schedule == null ? COLORS.brand : report.on_schedule ? COLORS.success : rgb(0.75, 0.15, 0.15))
   y -= 76
 
   // Weather row — two cells side by side
@@ -189,18 +195,19 @@ export async function GET(request, { params }) {
   // Right cell: delay status
   const delayText = report.weather_delay
     ? `Delayed${report.weather_delay_hours ? ' · ' + report.weather_delay_hours + ' hrs lost' : ''}`
-    : 'No Delay'
+    : report.weather_delay === false ? 'No Delay' : '—'
   const delayColor = report.weather_delay ? COLORS.warn : COLORS.success
   page1.drawRectangle({ x: margin + halfW + 8, y: y - 60, width: halfW, height: 38, color: rgb(1,1,1), borderColor: COLORS.line, borderWidth: 1 })
   page1.drawText('WEATHER DELAY', { x: margin + halfW + 18, y: y - 31, size: 7.5, font: bold, color: COLORS.muted })
   page1.drawText(delayText, { x: margin + halfW + 18, y: y - 47, size: 11, font: bold, color: delayColor })
   y -= 78
 
-  y = drawParagraphBlock(page1, 'WORK COMPLETED TODAY', report.work_completed, y)
-  y = drawParagraphBlock(page1, 'EQUIPMENT USED', report.equipment_used, y)
-  y = drawParagraphBlock(page1, 'SAFETY / ISSUES', report.safety_issues, y)
-
-  drawFooter(page1, formatDate(report.report_date))
+  const hasActivityHeading = /^Construction Activities\r?\n/i.test(report.work_completed || '')
+  const activities = hasActivityHeading ? report.work_completed.replace(/^Construction Activities\r?\n/i, '') : report.work_completed
+  let block = drawParagraphBlock(page1, hasActivityHeading ? 'CONSTRUCTION ACTIVITIES' : 'WORK COMPLETED TODAY', activities, y)
+  block = drawParagraphBlock(block.page, 'EQUIPMENT USED', report.equipment_used, block.y)
+  block = drawParagraphBlock(block.page, 'SAFETY / ISSUES', report.safety_issues, block.y)
+  drawFooter(block.page, formatDate(report.report_date))
 
   if (report.photo_urls && report.photo_urls.length > 0) {
     const photoLabels = report.photo_labels || []

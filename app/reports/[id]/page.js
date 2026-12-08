@@ -79,10 +79,10 @@ export default async function ReportDetail({ params }) {
           )}
           <Field
             label="Schedule Status"
-            value={report.on_schedule === false ? 'Behind Schedule' : 'On Schedule'}
+            value={report.on_schedule == null ? null : report.on_schedule ? 'On Schedule' : 'Behind Schedule'}
             highlight={report.on_schedule === false ? 'red' : 'green'}
           />
-          <Field label="Work Completed Today" value={report.work_completed} />
+          <Field label="Work Completed Today" value={report.work_completed} multiline />
           {report.voice_audio_path && (
             <details style={{ marginBottom: '1.2rem' }}>
               <summary>Original voice note and AI drafts</summary>
@@ -191,7 +191,7 @@ export default async function ReportDetail({ params }) {
   )
 }
 
-function Field({ label, value, highlight }) {
+function Field({ label, value, highlight, multiline }) {
   const color = highlight === 'red' ? '#cc3300' : highlight === 'green' ? '#2a7a2a' : '#1a1a1a'
   return (
     <div style={{ marginBottom: '1.2rem', paddingBottom: '1.2rem', borderBottom: '1px solid #f0f0f0' }}>
