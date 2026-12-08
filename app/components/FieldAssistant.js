@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import ReportVoiceNote from './ReportVoiceNote'
+import SafariDictation, { safariSpeechRecognition } from './SafariDictation'
 import styles from './FieldAssistant.module.css'
 
 const emptyDraft = { turns: [], activities: [], concerns: [], reviewText: null }
@@ -29,6 +30,11 @@ export default function FieldAssistant({ projectId, projectName, userId }) {
   const [busy, setBusy] = useState(false)
   const [voiceBusy, setVoiceBusy] = useState(false)
   const [recording, setRecording] = useState(null)
+  const [useSafariDictation, setUseSafariDictation] = useState(false)
+
+  useEffect(() => {
+    setUseSafariDictation(Boolean(safariSpeechRecognition()))
+  }, [])
   const cacheKey = date ? `ironclad-field-assistant:${userId}:${projectId}:${date}` : ''
 
   useEffect(() => {
@@ -181,7 +187,15 @@ export default function FieldAssistant({ projectId, projectName, userId }) {
             </section>
           )}
           <div className={styles.input}>
-            <ReportVoiceNote
+            {useSafariDictation ? (
+              <SafariDictation
+                className={styles.voice}
+                disabled={!date || busy || Boolean(text.trim())}
+                onBusyChange={setVoiceBusy}
+                onUseText={transcript => { void sendNote(transcript) }}
+                onUseRecorder={() => setUseSafariDictation(false)}
+              />
+            ) : <ReportVoiceNote
               conversation
               className={styles.voice}
               note={recording}
@@ -189,7 +203,7 @@ export default function FieldAssistant({ projectId, projectName, userId }) {
               onBusyChange={setVoiceBusy}
               disabled={!date || busy || Boolean(text.trim())}
               onUseText={transcript => { setRecording(null); void sendNote(transcript) }}
-            />
+            />}
             <form onSubmit={event => { event.preventDefault(); void sendNote(text) }}>
               <label htmlFor="field-note">Type a note</label>
               <textarea id="field-note" rows={2} maxLength={4000} value={text}

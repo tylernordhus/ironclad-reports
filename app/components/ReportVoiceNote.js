@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import VoiceMicrophone from './VoiceMicrophone'
 import { voiceExtension, voiceMaxBytes } from '@/lib/report-voice'
 
 const maxDuration = 60000
@@ -138,7 +139,7 @@ export default function ReportVoiceNote({ note, setNote, onUseText, onBusyChange
       {status === 'recording' ? (
         <button type="button" onClick={stop} style={conversation ? undefined : voiceButtonStyle}>Finish recording</button>
       ) : (
-        !note && <button type="button" onClick={record} disabled={!!status} style={conversation ? undefined : voiceButtonStyle} aria-label={conversation ? 'Tap to speak' : undefined}>{conversation ? <Microphone /> : 'Start recording'}</button>
+        !note && <button type="button" onClick={record} disabled={!!status} style={conversation ? undefined : voiceButtonStyle} aria-label={conversation ? 'Tap to speak' : undefined}>{conversation ? <VoiceMicrophone /> : 'Start recording'}</button>
       )}
       {status && <p role="status">{{ starting: 'Waiting for microphone…', recording: 'Recording…', transcribing: 'Transcribing…', rewriting: 'Rewriting…' }[status]}</p>}
       {error && <p role="alert">{error}</p>}
@@ -153,15 +154,6 @@ export default function ReportVoiceNote({ note, setNote, onUseText, onBusyChange
         </details>
       )}
     </fieldset>
-  )
-}
-
-function Microphone() {
-  return (
-    <svg aria-hidden="true" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-      <rect x="9" y="2" width="6" height="12" rx="3" />
-      <path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4m-3 0h6" />
-    </svg>
   )
 }
 
