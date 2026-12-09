@@ -45,6 +45,8 @@ export default function ConcreteFieldLog({ projectId, userId, date }) {
   const [voiceBusy, setVoiceBusy] = useState(false)
   const [busy, setBusy] = useState(false)
   const sending = useRef(false)
+  const conversation = useRef(null)
+  const photoPicker = useRef(null)
   const [error, setError] = useState('')
   const [review, setReview] = useState(false)
   const [photos, setPhotos] = useState([])
@@ -127,6 +129,11 @@ export default function ConcreteFieldLog({ projectId, userId, date }) {
     }
   }, [key])
 
+  useEffect(() => {
+    const thread = conversation.current
+    if (thread) thread.scrollTop = thread.scrollHeight
+  }, [draft.turns, busy, review])
+
   function save(next) {
     try {
       sessionStorage.setItem(key, JSON.stringify(next))
@@ -136,12 +143,11 @@ export default function ConcreteFieldLog({ projectId, userId, date }) {
     setDraft(next)
   }
 
-  async function send(input, files = []) {
+  async function send(input, files = [], preserveMessage = false) {
     if (sending.current || (!input.trim() && files.length === 0)) return
     sending.current = true
     setBusy(true)
     setError('')
-    setNote(input)
     let next = draft
     let offset = 0
     let processed = 0
@@ -180,7 +186,7 @@ export default function ConcreteFieldLog({ projectId, userId, date }) {
           save(next)
           processed += uploaded.length
           pendingNote = ''
-          setNote('')
+          if (!preserveMessage) setNote(current => current === input ? '' : current)
         }
         offset += selected.length
         setPhotos([...unreadable, ...files.slice(offset)])
@@ -213,40 +219,46 @@ export default function ConcreteFieldLog({ projectId, userId, date }) {
         </div>
       </div>}
       {!approved && !review && <>
-        <div className={styles.conversation} aria-live="polite">
-          <p className={styles.assistant}>Upload delivery tickets or test sheets, or tell me what you placed. I’ll keep a running log and ask about missing details.</p>
+        <div ref={conversation} className={`${styles.conversation} ${styles.concreteConversation}`}
+          role="log" aria-label="Concrete log conversation" tabIndex={0}>
+          <p className={styles.assistant}>Tell me what you want to log, or add a photo of a ticket or test sheet.</p>
           {draft.turns.map((turn, index) => (
             <div className={styles.exchange} key={index}>
               <p className={styles.inspector}>{turn.note}</p>
               <p className={styles.assistant}>{turn.reply}</p>
             </div>
           ))}
+          {busy && <p className={styles.assistant}>Updating the log…</p>}
         </div>
-        <div className={styles.input}>
-          <ReportVoiceNote conversation className={styles.voice}
-            note={recording} setNote={setRecording} onBusyChange={setVoiceBusy} disabled={busy || Boolean(note.trim()) || photos.length > 0}
-            onUseText={transcript => { setRecording(null); void send(transcript) }} />
-          <form onSubmit={event => { event.preventDefault(); void send(note, photos) }}>
-            <label htmlFor="concrete-photos">Ticket and test photos</label>
-            <input id="concrete-photos" type="file" accept="image/*" multiple disabled={busy || voiceBusy}
+        <form className={styles.concreteComposer} onSubmit={event => { event.preventDefault(); void send(note) }}>
+          <textarea aria-label="Message Field Assistant" placeholder="Message Field Assistant…" rows={2} maxLength={4000}
+            value={note} onChange={event => setNote(event.target.value)} />
+          <div className={styles.concreteTools}>
+            <input ref={photoPicker} type="file" accept="image/*" multiple hidden disabled={busy || voiceBusy}
               onChange={event => {
                 const selection = Array.from(event.target.files)
                 event.target.value = ''
                 if (!selection.length) return
                 const queued = [...photos, ...selection]
                 setPhotos(queued)
-                void send(note, queued)
+                void send('', queued, true)
               }} />
-            {progress && <p role="status">{progress}</p>}
-            {!busy && photos.length > 0 && <p>{photos.length} photos remaining. <button type="button" onClick={() => setPhotos([])}>Clear photos</button></p>}
-            <label htmlFor="concrete-note">Type a reply or placement note</label>
-            <textarea id="concrete-note" rows={2} maxLength={4000} disabled={busy || voiceBusy}
-              value={note} onChange={event => setNote(event.target.value)} />
-            <button className={styles.primary} disabled={busy || voiceBusy || (!note.trim() && !photos.length)}>
-              {busy ? 'Updating log…' : photos.length ? 'Retry photos' : 'Send note'}
-            </button>
-          </form>
-        </div>
+            <button type="button" disabled={busy || voiceBusy} onClick={() => photoPicker.current?.click()}>Add photos</button>
+            <ReportVoiceNote conversation className={styles.concreteVoice}
+              note={recording} setNote={setRecording} onBusyChange={setVoiceBusy} disabled={busy}
+              onUseText={transcript => {
+                setRecording(null)
+                setNote(current => [current.trimEnd(), transcript.trim()].filter(Boolean).join(' ').slice(0, 4000))
+              }} />
+            <button type="submit" className={styles.primary} disabled={busy || voiceBusy || !note.trim()}>Send</button>
+          </div>
+          {progress && <p role="status">{progress}</p>}
+          {!busy && photos.length > 0 && <div className={styles.concreteTools}>
+            <span>{photos.length} photos remaining</span>
+            <button type="button" disabled={voiceBusy} onClick={() => void send('', photos, true)}>Retry photos</button>
+            <button type="button" onClick={() => setPhotos([])}>Clear photos</button>
+          </div>}
+        </form>
       </>}
       {error && <p role="alert" className={styles.error}>{error}</p>}
       {!approved && (draft.log || review) && (
@@ -255,7 +267,10 @@ export default function ConcreteFieldLog({ projectId, userId, date }) {
           {review ? (
             <textarea id="concrete-review" rows={16} maxLength={16000} value={draft.log}
               onChange={event => save({ ...draft, log: event.target.value })} />
-          ) : <p className={styles.concreteText}>{draft.log}</p>}
+          ) : <details className={styles.concretePreview}>
+            <summary>View running log</summary>
+            <p className={styles.concreteText}>{draft.log}</p>
+          </details>}
           <button type="button" disabled={busy || voiceBusy || Boolean(note.trim()) || photos.length > 0}
             onClick={() => setReview(!review)}>{review ? 'Back to conversation' : 'Review concrete log'}</button>
           {review && canApprove && <button type="button" className={styles.primary}
