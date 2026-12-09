@@ -32,9 +32,9 @@ export async function GET(request, { params }) {
     if (error) throw error
     if (query.get('format') === 'pdf') {
       if (!data) return respond({ error: 'Approve the concrete log before preparing its PDF.' }, 404)
-      const { extractConcreteLog } = await import('@/lib/concrete-log-report')
+      const { extractConcreteLog, normalizeConcreteReport } = await import('@/lib/concrete-log-report')
       const { createConcreteLogPdf } = await import('@/lib/concrete-log-pdf')
-      const report = await extractConcreteLog(data.content)
+      const report = normalizeConcreteReport(await extractConcreteLog(data.content), data.content)
       return new Response(await createConcreteLogPdf(data, report), {
         headers: { 'Content-Type': 'application/pdf', 'Cache-Control': 'private, no-store' },
       })
