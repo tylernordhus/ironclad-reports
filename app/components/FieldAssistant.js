@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
+import ConcreteFieldLog from './ConcreteFieldLog'
 import ReportVoiceNote from './ReportVoiceNote'
 import styles from './FieldAssistant.module.css'
 
@@ -22,6 +23,7 @@ function reportText({ activities, concerns }) {
 
 export default function FieldAssistant({ projectId, projectName, userId }) {
   const router = useRouter()
+  const [concrete, setConcrete] = useState(false)
   const [date, setDate] = useState('')
   const [draft, setDraft] = useState(emptyDraft)
   const [text, setText] = useState('')
@@ -243,10 +245,17 @@ export default function FieldAssistant({ projectId, projectName, userId }) {
         <Link href={`/projects/${projectId}`}>Back to project</Link>
       </header>
       <div className={styles.project}>
-        <div><h1>{projectName}</h1><span>{displayDate}{date && ' · Daily report'}</span></div>
+        <div><h1>{projectName}</h1><span>{displayDate}{date && (concrete ? ' · Concrete log' : ' · Daily report')}</span></div>
         <span className={styles.badge}>Draft</span>
       </div>
 
+      <button type="button" disabled={!date || busy || voiceBusy || saving} onClick={() => setConcrete(!concrete)}>
+        {concrete ? 'Open daily report' : 'Open concrete log'}
+      </button>
+      {date && <div hidden={!concrete}>
+        <ConcreteFieldLog projectId={projectId} userId={userId} date={date} />
+      </div>}
+      <div hidden={concrete}>
       {reviewing ? (
         <section className={styles.draft} aria-label="Review daily report">
           <label htmlFor="report-review">Review daily report</label>
@@ -354,6 +363,7 @@ export default function FieldAssistant({ projectId, projectName, userId }) {
           <p className={styles.local}>Draft conversation is kept in this browser tab.</p>
         </>
       )}
+      </div>
     </main>
   )
 }

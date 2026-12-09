@@ -1,0 +1,228 @@
+'use client'
+
+import { useEffect, useRef, useState } from 'react'
+import ReportVoiceNote from './ReportVoiceNote'
+import styles from './FieldAssistant.module.css'
+
+const empty = { log: '', turns: [] }
+
+async function ticketPhoto(file) {
+  const url = URL.createObjectURL(file)
+  try {
+    const image = new Image()
+    image.src = url
+    await image.decode()
+    const scale = Math.min(1, 2400 / Math.max(image.naturalWidth, image.naturalHeight))
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale))
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale))
+    const ctx = canvas.getContext('2d')
+    ctx.fillStyle = '#fff'
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    ctx.drawImage(image, 0, 0, canvas.width, canvas.height)
+    for (const quality of [0.88, 0.7, 0.52]) {
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', quality))
+      if (blob?.size && blob.size <= 2_000_000) return blob
+    }
+    throw new Error('Photo is too large')
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
+
+export default function ConcreteFieldLog({ projectId, userId, date }) {
+  const key = `ironclad-concrete:${userId}:${projectId}:${date}`
+  const [draft, setDraft] = useState(empty)
+  const [note, setNote] = useState('')
+  const [recording, setRecording] = useState(null)
+  const [voiceBusy, setVoiceBusy] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const sending = useRef(false)
+  const [error, setError] = useState('')
+  const [review, setReview] = useState(false)
+  const [photos, setPhotos] = useState([])
+  const [approved, setApproved] = useState(null)
+  const [canApprove, setCanApprove] = useState(false)
+  const [file, setFile] = useState(null)
+  const [downloadUrl, setDownloadUrl] = useState('')
+  const route = `/api/projects/${encodeURIComponent(projectId)}/field-assistant/concrete`
+
+  useEffect(() => {
+    const controller = new AbortController()
+    fetch(`${route}/approved?date=${date}`, { signal: controller.signal })
+      .then(async response => {
+        const data = await response.json()
+        if (!response.ok) throw new Error(data.error || 'Could not check approval status.')
+        setApproved(data.approved)
+        setCanApprove(data.canApprove)
+      })
+      .catch(failure => { if (!controller.signal.aborted) setError(failure.message) })
+    return () => controller.abort()
+  }, [route, date])
+
+  useEffect(() => {
+    if (!file) return
+    const url = URL.createObjectURL(file)
+    setDownloadUrl(url)
+    return () => URL.revokeObjectURL(url)
+  }, [file])
+
+  async function approve() {
+    if (sending.current) return
+    sending.current = true
+    setBusy(true)
+    setError('')
+    try {
+      const response = await fetch(`${route}/approved`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ date, content: draft.log }),
+      })
+      const data = await response.json()
+      if (data.approved) setApproved(data.approved)
+      if (!response.ok) throw new Error(data.error || 'Could not approve the log.')
+    } catch (failure) {
+      setError(failure.message)
+    } finally {
+      sending.current = false
+      setBusy(false)
+    }
+  }
+
+  async function preparePdf() {
+    setBusy(true)
+    setError('')
+    try {
+      const { createConcreteLogPdf } = await import('@/lib/concrete-log-pdf')
+      setFile(await createConcreteLogPdf(approved))
+    } catch {
+      setError('Could not prepare the PDF.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function share() {
+    try {
+      await navigator.share({ files: [file] })
+    } catch (failure) {
+      if (failure.name !== 'AbortError') setError('Sharing was unavailable. Download the PDF and upload it from Drive.')
+    }
+  }
+
+  useEffect(() => {
+    try {
+      const cached = sessionStorage.getItem(key)
+      if (cached) setDraft(JSON.parse(cached))
+    } catch {
+      // The draft is still usable without browser storage.
+    }
+  }, [key])
+
+  function save(next) {
+    try {
+      sessionStorage.setItem(key, JSON.stringify(next))
+    } catch {
+      // Leave the current draft visible if browser storage is unavailable.
+    }
+    setDraft(next)
+  }
+
+  async function send(input, files = []) {
+    if (sending.current || (!input.trim() && files.length === 0)) return
+    sending.current = true
+    setBusy(true)
+    setError('')
+    setNote(input)
+    let next = draft
+    let remaining = files
+    let pendingNote = input
+    try {
+      for (const file of files.length ? files : [null]) {
+        const body = new FormData()
+        body.set('date', date)
+        body.set('log', next.log)
+        body.set('followUp', next.turns.at(-1)?.reply || '')
+        body.set('note', pendingNote)
+        if (file) {
+          const image = await ticketPhoto(file).catch(() => { throw new Error('Could not open this photo. Try a clearer JPEG photo or screenshot.') })
+          body.set('photo', image, 'ticket.jpg')
+        }
+        const response = await fetch(route, { method: 'POST', body })
+        const data = await response.json().catch(() => ({}))
+        if (!response.ok) throw new Error(data.error || 'Could not update this concrete log.')
+        const summary = [pendingNote.trim(), file ? `Uploaded ${file.name}` : ''].filter(Boolean).join('\n')
+        next = { log: data.log, turns: [...next.turns, { note: summary, reply: data.reply }].slice(-60) }
+        save(next)
+        pendingNote = ''
+        setNote('')
+        remaining = remaining.slice(1)
+        setPhotos(remaining)
+      }
+    } catch (failure) {
+      setError(failure.message)
+    } finally {
+      sending.current = false
+      setBusy(false)
+    }
+  }
+
+  return (
+    <section aria-label="Concrete Placement Log">
+      <h2>Concrete Placement Log</h2>
+      {approved && <div className={styles.draft}>
+        <h3>Approved concrete log</h3>
+        <p className={styles.concreteText}>{approved.content}</p>
+        <div className={styles.reviewActions}>
+          <button type="button" disabled={busy} onClick={preparePdf}>Prepare PDF</button>
+          {file && typeof navigator.share === 'function' && navigator.canShare?.({ files: [file] }) &&
+            <button type="button" onClick={share}>Share to Drive</button>}
+          {file && downloadUrl && <a href={downloadUrl} download={file.name}>Download PDF</a>}
+        </div>
+      </div>}
+      {!approved && !review && <>
+        <div className={styles.conversation} aria-live="polite">
+          <p className={styles.assistant}>Upload delivery tickets or test sheets, or tell me what you placed. I’ll keep a running log and ask about missing details.</p>
+          {draft.turns.map((turn, index) => (
+            <div className={styles.exchange} key={index}>
+              <p className={styles.inspector}>{turn.note}</p>
+              <p className={styles.assistant}>{turn.reply}</p>
+            </div>
+          ))}
+        </div>
+        <div className={styles.input}>
+          <ReportVoiceNote conversation className={styles.voice}
+            note={recording} setNote={setRecording} onBusyChange={setVoiceBusy} disabled={busy || Boolean(note.trim()) || photos.length > 0}
+            onUseText={transcript => { setRecording(null); void send(transcript) }} />
+          <form onSubmit={event => { event.preventDefault(); void send(note, photos) }}>
+            <label htmlFor="concrete-photos">Ticket and test photos</label>
+            <input id="concrete-photos" type="file" accept="image/*" multiple disabled={busy || voiceBusy}
+              onChange={event => { setPhotos(Array.from(event.target.files)); event.target.value = '' }} />
+            {photos.length > 0 && <p>{photos.length} {photos.length === 1 ? 'photo' : 'photos'} ready. <button type="button" disabled={busy} onClick={() => setPhotos([])}>Clear photos</button></p>}
+            <label htmlFor="concrete-note">Type a reply or placement note</label>
+            <textarea id="concrete-note" rows={2} maxLength={4000} disabled={busy || voiceBusy}
+              value={note} onChange={event => setNote(event.target.value)} />
+            <button className={styles.primary} disabled={busy || voiceBusy || (!note.trim() && !photos.length)}>
+              {busy ? 'Updating log…' : 'Send'}
+            </button>
+          </form>
+        </div>
+      </>}
+      {error && <p role="alert" className={styles.error}>{error}</p>}
+      {!approved && (draft.log || review) && (
+        <div className={styles.draft}>
+          <label htmlFor={review ? 'concrete-review' : undefined}>{review ? 'Review and edit' : 'Current concrete log'}</label>
+          {review ? (
+            <textarea id="concrete-review" rows={16} maxLength={16000} value={draft.log}
+              onChange={event => save({ ...draft, log: event.target.value })} />
+          ) : <p className={styles.concreteText}>{draft.log}</p>}
+          <button type="button" disabled={busy || voiceBusy || Boolean(note.trim()) || photos.length > 0}
+            onClick={() => setReview(!review)}>{review ? 'Back to conversation' : 'Review concrete log'}</button>
+          {review && canApprove && <button type="button" className={styles.primary}
+            disabled={busy || !draft.log.trim()} onClick={approve}>{busy ? 'Saving…' : 'Approve and save'}</button>}
+        </div>
+      )}
+      {!approved && <p className={styles.local}>The concrete draft is kept in this browser tab until approved.</p>}
+    </section>
+  )
+}

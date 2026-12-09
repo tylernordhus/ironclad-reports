@@ -36,3 +36,5 @@
 .error { color: #842720; }
 @media (max-width: 480px) { .shell { border: 0; border-radius: 0; } }
 
+
+.concreteText { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
