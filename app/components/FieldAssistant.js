@@ -253,7 +253,7 @@ export default function FieldAssistant({ projectId, projectName, userId }) {
         {concrete ? 'Open daily report' : 'Open concrete log'}
       </button>
       {date && <div hidden={!concrete}>
-        <ConcreteFieldLog projectId={projectId} userId={userId} date={date} />
+        <ConcreteFieldLog projectId={projectId} userId={userId} date={date} visible={concrete} />
       </div>}
       <div hidden={concrete}>
       {reviewing ? (

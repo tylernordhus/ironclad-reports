@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import ConcreteVoiceChat from './ConcreteVoiceChat'
 import styles from './FieldAssistant.module.css'
 
 const empty = { log: '', turns: [] }
@@ -36,13 +37,14 @@ async function ticketPhoto(file) {
   }
 }
 
-export default function ConcreteFieldLog({ projectId, userId, date }) {
+export default function ConcreteFieldLog({ projectId, userId, date, visible }) {
   const key = `ironclad-concrete:${userId}:${projectId}:${date}`
   const [draft, setDraft] = useState(empty)
   const [note, setNote] = useState('')
   const [pendingMessage, setPendingMessage] = useState('')
   const [failedMessage, setFailedMessage] = useState('')
   const [busy, setBusy] = useState(false)
+  const [voiceActive, setVoiceActive] = useState(false)
   const sending = useRef(false)
   const conversation = useRef(null)
   const photoPicker = useRef(null)
@@ -143,7 +145,7 @@ export default function ConcreteFieldLog({ projectId, userId, date }) {
     setDraft(next)
   }
 
-  async function send(input, files = []) {
+  async function send(input, files = [], signal) {
     if (sending.current || (!input.trim() && files.length === 0)) return
     sending.current = true
     setBusy(true)
@@ -154,6 +156,7 @@ export default function ConcreteFieldLog({ projectId, userId, date }) {
       setFailedMessage('')
       setNote(current => current === input ? '' : current)
     }
+    let spokenReply = ''
     let next = draft
     let offset = 0
     let processed = 0
@@ -184,9 +187,14 @@ export default function ConcreteFieldLog({ projectId, userId, date }) {
           if (files.length) {
             setProgress(`Reading photos ${offset + 1}–${offset + selected.length} of ${files.length}…`)
           }
-          const response = await fetch(route, { method: 'POST', body, signal: AbortSignal.timeout(70000) })
+          const timeout = AbortSignal.timeout(70000)
+          const response = await fetch(route, {
+            method: 'POST', body, signal: signal && AbortSignal.any ? AbortSignal.any([timeout, signal]) : signal || timeout,
+          })
           const data = await response.json().catch(() => ({}))
           if (!response.ok) throw new Error(data.error || 'Could not update this concrete log.')
+          if (signal?.aborted) return
+          spokenReply = [data.recap ?? data.reply, data.question].filter(Boolean).join(' ')
           const summary = [pendingNote.trim(), uploaded.length ? `Photos: ${uploaded.map(photo => photo.name).join(', ')}` : '']
             .filter(Boolean).join('\n')
           next = { log: data.log, turns: [...next.turns, { note: summary, reply: data.recap ?? data.reply, question: data.question }].slice(-60) }
@@ -202,7 +210,9 @@ export default function ConcreteFieldLog({ projectId, userId, date }) {
       if (unreadable.length) {
         setError(`Could not open ${unreadable.map(photo => photo.name).join(', ')}. Try replacing those files with JPEG photos or screenshots.`)
       }
+      return spokenReply
     } catch (failure) {
+      if (signal?.aborted) return
       if (pendingNote) setFailedMessage(pendingNote)
       setPhotos([...new Set([...unreadable, ...files.slice(offset)])])
       if (files.length) setProgress(`Processed ${processed} of ${files.length} selected photos. Remaining photos are ready to retry.`)
@@ -245,7 +255,7 @@ export default function ConcreteFieldLog({ projectId, userId, date }) {
           {failedMessage && <div className={styles.inspector}>
             <p>{failedMessage}</p>
             <div className={styles.concreteTools}>
-              <button type="button" disabled={busy} onClick={() => void send(failedMessage)}>Retry message</button>
+              <button type="button" disabled={busy || voiceActive} onClick={() => void send(failedMessage)}>Retry message</button>
               <button type="button" disabled={busy || Boolean(note.trim())} onClick={() => {
                 setNote(failedMessage)
                 setFailedMessage('')
@@ -256,7 +266,7 @@ export default function ConcreteFieldLog({ projectId, userId, date }) {
         </div>
         <form className={styles.concreteComposer} onSubmit={event => {
           event.preventDefault()
-          if (!note.trim() || busy) return
+          if (!note.trim() || busy || voiceActive) return
           messageBox.current?.focus()
           void send(note)
         }}>
@@ -264,7 +274,7 @@ export default function ConcreteFieldLog({ projectId, userId, date }) {
             placeholder="Message Field Assistant…" rows={2} maxLength={4000}
             value={note} onChange={event => setNote(event.target.value)} />
           <div className={styles.concreteTools}>
-            <input ref={photoPicker} type="file" accept="image/*" multiple hidden disabled={busy}
+            <input ref={photoPicker} type="file" accept="image/*" multiple hidden disabled={busy || voiceActive}
               onChange={event => {
                 const selection = Array.from(event.target.files)
                 event.target.value = ''
@@ -273,14 +283,16 @@ export default function ConcreteFieldLog({ projectId, userId, date }) {
                 setPhotos(queued)
                 void send('', queued)
               }} />
-            <button type="button" disabled={busy} onClick={() => photoPicker.current?.click()}>Add photos</button>
-            <button type="submit" className={styles.primary} disabled={busy || !note.trim()}>Send</button>
+            <button type="button" disabled={busy || voiceActive} onClick={() => photoPicker.current?.click()}>Add photos</button>
+            {visible && <ConcreteVoiceChat disabled={busy || Boolean(note.trim())} active={voiceActive} setActive={setVoiceActive}
+              onTurn={(transcript, signal) => send(transcript, [], signal)} />}
+            <button type="submit" className={styles.primary} disabled={busy || voiceActive || !note.trim()}>Send</button>
           </div>
           <p id="concrete-dictation" className={styles.concreteHint}>To dictate on iPhone, tap the mic on your keyboard.</p>
           {progress && <p role="status">{progress}</p>}
           {!busy && photos.length > 0 && <div className={styles.concreteTools}>
             <span>{photos.length} photos remaining</span>
-            <button type="button" onClick={() => void send('', photos)}>Retry photos</button>
+            <button type="button" disabled={voiceActive} onClick={() => void send('', photos)}>Retry photos</button>
             <button type="button" onClick={() => setPhotos([])}>Clear photos</button>
           </div>}
         </form>
@@ -296,7 +308,7 @@ export default function ConcreteFieldLog({ projectId, userId, date }) {
             <summary>View running log</summary>
             <p className={styles.concreteText}>{draft.log}</p>
           </details>}
-          <button type="button" disabled={busy || Boolean(note.trim()) || photos.length > 0}
+          <button type="button" disabled={busy || voiceActive || Boolean(note.trim()) || photos.length > 0}
             onClick={() => setReview(!review)}>{review ? 'Back to conversation' : 'Review concrete log'}</button>
           {review && canApprove && <button type="button" className={styles.primary}
             disabled={busy || !draft.log.trim()} onClick={approve}>{busy ? 'Saving…' : 'Approve and save'}</button>}

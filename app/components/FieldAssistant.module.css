@@ -50,3 +50,6 @@
 .concreteConversation .concreteQuestion { margin-top: 8px; font-weight: 650; }
 .concreteConversation .concreteQuestion:first-child { margin-top: 0; }
 .concreteHint { color: var(--muted); }
+
+.concreteVoiceChat { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.concreteVoiceChat p { margin: 0; font-size: .875rem; }
