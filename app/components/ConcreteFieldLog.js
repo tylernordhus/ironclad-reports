@@ -37,7 +37,7 @@ async function ticketPhoto(file) {
   }
 }
 
-export default function ConcreteFieldLog({ projectId, userId, date, visible }) {
+export default function ConcreteFieldLog({ projectId, userId, date, today, onDateChange, visible }) {
   const key = `ironclad-concrete:${userId}:${projectId}:${date}`
   const [draft, setDraft] = useState(empty)
   const [note, setNote] = useState('')
@@ -55,6 +55,10 @@ export default function ConcreteFieldLog({ projectId, userId, date, visible }) {
   const [photos, setPhotos] = useState([])
   const [progress, setProgress] = useState('')
   const [approved, setApproved] = useState(null)
+  const [revisionView, setRevisionView] = useState(null)
+  const [editing, setEditing] = useState(null)
+  const [confirming, setConfirming] = useState(false)
+  const [loadingRevision, setLoadingRevision] = useState(false)
   const [canApprove, setCanApprove] = useState(false)
   const [preparingPdf, setPreparingPdf] = useState(false)
   const [file, setFile] = useState(null)
@@ -103,18 +107,66 @@ export default function ConcreteFieldLog({ projectId, userId, date, visible }) {
     }
   }
 
+  async function openRevision(revision) {
+    setFile(null)
+    setError('')
+    if (revision === approved.revision) {
+      setRevisionView(null)
+      return
+    }
+    setLoadingRevision(true)
+    try {
+      const response = await fetch(`${route}/approved?date=${date}&revision=${revision}`)
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error || 'Could not open that revision.')
+      setRevisionView(data.approved)
+    } catch (failure) {
+      setError(failure.message)
+    } finally {
+      setLoadingRevision(false)
+    }
+  }
+
+  async function saveRevision() {
+    if (!confirming || sending.current || !editing?.trim() || editing.length > 16000) return
+    sending.current = true
+    setBusy(true)
+    setError('')
+    try {
+      const response = await fetch(`${route}/approved`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ date, content: editing, expectedRevision: approved.revision, confirmed: true }),
+      })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error || 'Could not save the revision.')
+      setApproved(data.approved)
+      setRevisionView(null)
+      setFile(null)
+      setEditing(null)
+      setConfirming(false)
+    } catch (failure) {
+      setError(failure.message)
+    } finally {
+      sending.current = false
+      setBusy(false)
+    }
+  }
+
+  const displayedLog = revisionView || approved
+
   async function preparePdf() {
     if (preparingPdf) return
     setPreparingPdf(true)
     setError('')
     try {
-      const response = await fetch(`${route}/approved?date=${encodeURIComponent(approved.work_date)}&format=pdf`)
+      const response = await fetch(`${route}/approved?date=${encodeURIComponent(displayedLog.work_date)}&revision=${displayedLog.revision}&format=pdf`)
       if (!response.ok || !response.headers.get('content-type')?.includes('application/pdf')) {
         const failure = await response.json().catch(() => ({}))
         throw new Error(failure.error || 'Could not prepare the PDF.')
       }
-      const project = approved.project_name.replace(/[^a-z0-9 -]/gi, '').slice(0, 60).trim() || 'Project'
-      setFile(new File([await response.blob()], `${approved.work_date} - ${project} - Concrete Placement Report.pdf`, {
+      const project = displayedLog.project_name.replace(/[^a-z0-9 -]/gi, '').slice(0, 60).trim() || 'Project'
+      setFile(new File([await response.blob()], `${displayedLog.work_date} - ${project} - Concrete Placement Report - R${displayedLog.revision}.pdf`, {
         type: 'application/pdf',
       }))
     } catch (failure) {
@@ -237,15 +289,50 @@ export default function ConcreteFieldLog({ projectId, userId, date, visible }) {
   return (
     <section aria-label="Concrete Placement Log">
       <h2>Concrete Placement Log</h2>
+      <label htmlFor="concrete-work-date">Pour date</label>{' '}
+      <input id="concrete-work-date" type="date" value={date} max={today}
+        disabled={busy || voiceActive || editing !== null || preparingPdf || loadingRevision}
+        onChange={event => { if (event.target.value) onDateChange(event.target.value) }} />
       {approved && <div className={styles.draft}>
-        <h3>Approved concrete log</h3>
-        <p className={styles.concreteText}>{approved.content}</p>
-        <div className={styles.reviewActions}>
-          <button type="button" disabled={preparingPdf} onClick={preparePdf}>{preparingPdf ? 'Preparing PDF…' : 'Prepare PDF'}</button>
-          {file && typeof navigator.share === 'function' && navigator.canShare?.({ files: [file] }) &&
-            <button type="button" onClick={share}>Share to Drive</button>}
-          {file && downloadUrl && <a href={downloadUrl} download={file.name}>Download PDF</a>}
-        </div>
+        <h3>Approved concrete log · Revision {displayedLog.revision}</h3>
+        {editing !== null ? <>
+          <label htmlFor="edit-approved-concrete">Correct the approved log</label>
+          <textarea id="edit-approved-concrete" rows={16} value={editing} disabled={busy || confirming}
+            onChange={event => setEditing(event.target.value)} />
+          {editing.length > 16000 && <p role="alert">Shorten the log to 16,000 characters before saving.</p>}
+          {confirming && <p role="status">Are you sure? This will approve revision {approved.revision + 1}. Earlier revisions will stay available.</p>}
+          <div className={styles.reviewActions}>
+            <button type="button" disabled={busy} onClick={() => {
+              if (confirming) setConfirming(false)
+              else { setEditing(null); setError('') }
+            }}>{confirming ? 'Keep editing' : 'Cancel'}</button>
+            <button type="button" className={styles.primary}
+              disabled={busy || !editing.trim() || editing.trim() === approved.content.trim() || editing.length > 16000}
+              onClick={confirming ? saveRevision : () => setConfirming(true)}>
+              {busy ? 'Saving…' : confirming ? 'Confirm and save' : 'Save as new revision'}
+            </button>
+          </div>
+        </> : <>
+          {approved.revision > 1 && <>
+            <label htmlFor="concrete-revision">View revision</label>
+            <select id="concrete-revision" disabled={loadingRevision || preparingPdf}
+              value={displayedLog.revision} onChange={event => void openRevision(Number(event.target.value))}>
+              {Array.from({ length: approved.revision }, (_, index) => approved.revision - index).map(revision =>
+                <option key={revision} value={revision}>{revision}{revision === approved.revision ? ' (current)' : ''}</option>)}
+            </select>
+          </>}
+          <p className={styles.concreteText}>{displayedLog.content}</p>
+          <div className={styles.reviewActions}>
+            {canApprove && !revisionView && <button type="button" disabled={loadingRevision || preparingPdf}
+              onClick={() => { setError(''); setEditing(approved.content) }}>Edit approved log</button>}
+            <button type="button" disabled={loadingRevision || preparingPdf} onClick={preparePdf}>
+              {preparingPdf ? 'Preparing PDF…' : 'Prepare PDF'}
+            </button>
+            {file && typeof navigator.share === 'function' && navigator.canShare?.({ files: [file] }) &&
+              <button type="button" onClick={share}>Share to Drive</button>}
+            {file && downloadUrl && <a href={downloadUrl} download={file.name}>Download PDF</a>}
+          </div>
+        </>}
       </div>}
       {!approved && !review && <>
         <div ref={conversation} className={`${styles.conversation} ${styles.concreteConversation}`}

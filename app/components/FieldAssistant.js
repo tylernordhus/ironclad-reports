@@ -24,6 +24,7 @@ function reportText({ activities, concerns }) {
 export default function FieldAssistant({ projectId, projectName, userId }) {
   const router = useRouter()
   const [concrete, setConcrete] = useState(false)
+  const [concreteDate, setConcreteDate] = useState('')
   const [date, setDate] = useState('')
   const [draft, setDraft] = useState(emptyDraft)
   const [text, setText] = useState('')
@@ -253,7 +254,8 @@ export default function FieldAssistant({ projectId, projectName, userId }) {
         {concrete ? 'Open daily report' : 'Open concrete log'}
       </button>
       {date && <div hidden={!concrete}>
-        <ConcreteFieldLog projectId={projectId} userId={userId} date={date} visible={concrete} />
+        <ConcreteFieldLog key={concreteDate || date} projectId={projectId} userId={userId}
+          date={concreteDate || date} today={date} onDateChange={setConcreteDate} visible={concrete} />
       </div>}
       <div hidden={concrete}>
       {reviewing ? (
