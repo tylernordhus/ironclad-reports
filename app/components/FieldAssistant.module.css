@@ -45,8 +45,8 @@
 .concreteComposer > p { margin: 8px 0 0; font-size: .875rem; }
 .concreteTools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
 .concreteTools button[type='submit'] { margin-left: auto; }
-.concreteVoice { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-inline-size: 0; border: 0; padding: 0; margin: 0; }
-.concreteVoice button[aria-label] { display: inline-flex; align-items: center; justify-content: center; }
-.concreteVoice p { margin: 0; font-size: .875rem; }
-.concreteVoice audio { max-width: 100%; }
 .concretePreview { margin: 0 0 10px; }
+.concreteConversation p { margin: 0; }
+.concreteConversation .concreteQuestion { margin-top: 8px; font-weight: 650; }
+.concreteConversation .concreteQuestion:first-child { margin-top: 0; }
+.concreteHint { color: var(--muted); }

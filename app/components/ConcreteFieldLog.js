@@ -1,7 +1,6 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import ReportVoiceNote from './ReportVoiceNote'
 import styles from './FieldAssistant.module.css'
 
 const empty = { log: '', turns: [] }
@@ -41,12 +40,13 @@ export default function ConcreteFieldLog({ projectId, userId, date }) {
   const key = `ironclad-concrete:${userId}:${projectId}:${date}`
   const [draft, setDraft] = useState(empty)
   const [note, setNote] = useState('')
-  const [recording, setRecording] = useState(null)
-  const [voiceBusy, setVoiceBusy] = useState(false)
+  const [pendingMessage, setPendingMessage] = useState('')
+  const [failedMessage, setFailedMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const sending = useRef(false)
   const conversation = useRef(null)
   const photoPicker = useRef(null)
+  const messageBox = useRef(null)
   const [error, setError] = useState('')
   const [review, setReview] = useState(false)
   const [photos, setPhotos] = useState([])
@@ -132,7 +132,7 @@ export default function ConcreteFieldLog({ projectId, userId, date }) {
   useEffect(() => {
     const thread = conversation.current
     if (thread) thread.scrollTop = thread.scrollHeight
-  }, [draft.turns, busy, review])
+  }, [draft.turns, busy, review, pendingMessage, failedMessage])
 
   function save(next) {
     try {
@@ -143,15 +143,21 @@ export default function ConcreteFieldLog({ projectId, userId, date }) {
     setDraft(next)
   }
 
-  async function send(input, files = [], preserveMessage = false) {
+  async function send(input, files = []) {
     if (sending.current || (!input.trim() && files.length === 0)) return
     sending.current = true
     setBusy(true)
     setError('')
+    const message = input.trim()
+    if (message) {
+      setPendingMessage(message)
+      setFailedMessage('')
+      setNote(current => current === input ? '' : current)
+    }
     let next = draft
     let offset = 0
     let processed = 0
-    let pendingNote = input
+    let pendingNote = message
     const unreadable = []
     if (files.length) setProgress(`Preparing ${files.length} photos…`)
     else setProgress('')
@@ -161,7 +167,8 @@ export default function ConcreteFieldLog({ projectId, userId, date }) {
         const body = new FormData()
         body.set('date', date)
         body.set('log', next.log)
-        body.set('followUp', next.turns.at(-1)?.reply || '')
+        const previousTurn = next.turns.at(-1)
+        body.set('followUp', previousTurn?.question ?? previousTurn?.reply ?? '')
         body.set('note', pendingNote)
         const uploaded = []
         for (const file of selected) {
@@ -182,11 +189,11 @@ export default function ConcreteFieldLog({ projectId, userId, date }) {
           if (!response.ok) throw new Error(data.error || 'Could not update this concrete log.')
           const summary = [pendingNote.trim(), uploaded.length ? `Photos: ${uploaded.map(photo => photo.name).join(', ')}` : '']
             .filter(Boolean).join('\n')
-          next = { log: data.log, turns: [...next.turns, { note: summary, reply: data.reply }].slice(-60) }
+          next = { log: data.log, turns: [...next.turns, { note: summary, reply: data.recap ?? data.reply, question: data.question }].slice(-60) }
           save(next)
           processed += uploaded.length
           pendingNote = ''
-          if (!preserveMessage) setNote(current => current === input ? '' : current)
+          setPendingMessage('')
         }
         offset += selected.length
         setPhotos([...unreadable, ...files.slice(offset)])
@@ -196,10 +203,12 @@ export default function ConcreteFieldLog({ projectId, userId, date }) {
         setError(`Could not open ${unreadable.map(photo => photo.name).join(', ')}. Try replacing those files with JPEG photos or screenshots.`)
       }
     } catch (failure) {
+      if (pendingNote) setFailedMessage(pendingNote)
       setPhotos([...new Set([...unreadable, ...files.slice(offset)])])
       if (files.length) setProgress(`Processed ${processed} of ${files.length} selected photos. Remaining photos are ready to retry.`)
       setError(failure.name === 'TimeoutError' ? 'Photo processing timed out. Tap Retry photos to continue.' : failure.message)
     } finally {
+      setPendingMessage('')
       sending.current = false
       setBusy(false)
     }
@@ -225,37 +234,53 @@ export default function ConcreteFieldLog({ projectId, userId, date }) {
           {draft.turns.map((turn, index) => (
             <div className={styles.exchange} key={index}>
               <p className={styles.inspector}>{turn.note}</p>
-              <p className={styles.assistant}>{turn.reply}</p>
+              <div className={styles.assistant}>
+                {turn.reply && <p>{turn.reply}</p>}
+                {turn.question && <p className={styles.concreteQuestion}>{turn.question}</p>}
+              </div>
             </div>
           ))}
-          {busy && <p className={styles.assistant}>Updating the log…</p>}
+          {pendingMessage && <p className={styles.inspector}>{pendingMessage}</p>}
+          {busy && <p className={styles.assistant} role="status">{pendingMessage ? 'Field Assistant is replying…' : 'Reading photos…'}</p>}
+          {failedMessage && <div className={styles.inspector}>
+            <p>{failedMessage}</p>
+            <div className={styles.concreteTools}>
+              <button type="button" disabled={busy} onClick={() => void send(failedMessage)}>Retry message</button>
+              <button type="button" disabled={busy || Boolean(note.trim())} onClick={() => {
+                setNote(failedMessage)
+                setFailedMessage('')
+                messageBox.current?.focus()
+              }}>Edit message</button>
+            </div>
+          </div>}
         </div>
-        <form className={styles.concreteComposer} onSubmit={event => { event.preventDefault(); void send(note) }}>
-          <textarea aria-label="Message Field Assistant" placeholder="Message Field Assistant…" rows={2} maxLength={4000}
+        <form className={styles.concreteComposer} onSubmit={event => {
+          event.preventDefault()
+          if (!note.trim() || busy) return
+          messageBox.current?.focus()
+          void send(note)
+        }}>
+          <textarea ref={messageBox} aria-label="Message Field Assistant" aria-describedby="concrete-dictation"
+            placeholder="Message Field Assistant…" rows={2} maxLength={4000}
             value={note} onChange={event => setNote(event.target.value)} />
           <div className={styles.concreteTools}>
-            <input ref={photoPicker} type="file" accept="image/*" multiple hidden disabled={busy || voiceBusy}
+            <input ref={photoPicker} type="file" accept="image/*" multiple hidden disabled={busy}
               onChange={event => {
                 const selection = Array.from(event.target.files)
                 event.target.value = ''
                 if (!selection.length) return
                 const queued = [...photos, ...selection]
                 setPhotos(queued)
-                void send('', queued, true)
+                void send('', queued)
               }} />
-            <button type="button" disabled={busy || voiceBusy} onClick={() => photoPicker.current?.click()}>Add photos</button>
-            <ReportVoiceNote conversation className={styles.concreteVoice}
-              note={recording} setNote={setRecording} onBusyChange={setVoiceBusy} disabled={busy}
-              onUseText={transcript => {
-                setRecording(null)
-                setNote(current => [current.trimEnd(), transcript.trim()].filter(Boolean).join(' ').slice(0, 4000))
-              }} />
-            <button type="submit" className={styles.primary} disabled={busy || voiceBusy || !note.trim()}>Send</button>
+            <button type="button" disabled={busy} onClick={() => photoPicker.current?.click()}>Add photos</button>
+            <button type="submit" className={styles.primary} disabled={busy || !note.trim()}>Send</button>
           </div>
+          <p id="concrete-dictation" className={styles.concreteHint}>To dictate on iPhone, tap the mic on your keyboard.</p>
           {progress && <p role="status">{progress}</p>}
           {!busy && photos.length > 0 && <div className={styles.concreteTools}>
             <span>{photos.length} photos remaining</span>
-            <button type="button" disabled={voiceBusy} onClick={() => void send('', photos, true)}>Retry photos</button>
+            <button type="button" onClick={() => void send('', photos)}>Retry photos</button>
             <button type="button" onClick={() => setPhotos([])}>Clear photos</button>
           </div>}
         </form>
@@ -271,7 +296,7 @@ export default function ConcreteFieldLog({ projectId, userId, date }) {
             <summary>View running log</summary>
             <p className={styles.concreteText}>{draft.log}</p>
           </details>}
-          <button type="button" disabled={busy || voiceBusy || Boolean(note.trim()) || photos.length > 0}
+          <button type="button" disabled={busy || Boolean(note.trim()) || photos.length > 0}
             onClick={() => setReview(!review)}>{review ? 'Back to conversation' : 'Review concrete log'}</button>
           {review && canApprove && <button type="button" className={styles.primary}
             disabled={busy || !draft.log.trim()} onClick={approve}>{busy ? 'Saving…' : 'Approve and save'}</button>}
