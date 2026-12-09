@@ -40,7 +40,10 @@ export async function GET(request, { params }) {
       })
     }
     return respond({ approved: data, canApprove: context.canApprove })
-  } catch {
+  } catch (error) {
+    if (error?.message === 'missing_tickets') {
+      return respond({ error: 'PDF preparation left out a ticket from your approved log. Try Prepare PDF again.' }, 502)
+    }
     return respond({ error: 'Could not load the approved concrete log or prepare its PDF. Try again.' }, 503)
   }
 }

@@ -51,6 +51,7 @@ export default function ConcreteFieldLog({ projectId, userId, date, visible }) {
   const messageBox = useRef(null)
   const [error, setError] = useState('')
   const [review, setReview] = useState(false)
+  const [pasting, setPasting] = useState(false)
   const [photos, setPhotos] = useState([])
   const [progress, setProgress] = useState('')
   const [approved, setApproved] = useState(null)
@@ -81,7 +82,7 @@ export default function ConcreteFieldLog({ projectId, userId, date, visible }) {
   }, [file])
 
   async function approve() {
-    if (sending.current) return
+    if (sending.current || !draft.log.trim() || draft.log.length > 16000) return
     sending.current = true
     setBusy(true)
     setError('')
@@ -281,7 +282,14 @@ export default function ConcreteFieldLog({ projectId, userId, date, visible }) {
         }}>
           <textarea ref={messageBox} aria-label="Message Field Assistant" aria-describedby="concrete-dictation"
             placeholder="Message Field Assistant…" rows={2} maxLength={4000}
-            value={note} onChange={event => setNote(event.target.value)} />
+            value={note} onChange={event => setNote(event.target.value)}
+            onPaste={event => {
+              const box = event.currentTarget
+              const incoming = event.clipboardData.getData('text')
+              if (note.length - (box.selectionEnd - box.selectionStart) + incoming.length <= 4000) return
+              event.preventDefault()
+              setError('This paste is too long for one message. Use Paste a complete log to keep all the text.')
+            }} />
           <div className={styles.concreteTools}>
             <input ref={photoPicker} type="file" accept="image/*" multiple hidden disabled={busy || voiceActive}
               onChange={event => {
@@ -299,6 +307,8 @@ export default function ConcreteFieldLog({ projectId, userId, date, visible }) {
           </div>
           <p id="concrete-dictation" className={styles.concreteHint}>To dictate on iPhone, tap the mic on your keyboard.</p>
           {progress && <p role="status">{progress}</p>}
+          <button type="button" disabled={busy || voiceActive || photos.length > 0}
+            onClick={() => { setError(''); setPasting(true); setReview(true) }}>Paste a complete log</button>
           {!busy && photos.length > 0 && <div className={styles.concreteTools}>
             <span>{photos.length} photos remaining</span>
             <button type="button" disabled={voiceActive} onClick={() => void send('', photos)}>Retry photos</button>
@@ -309,18 +319,21 @@ export default function ConcreteFieldLog({ projectId, userId, date, visible }) {
       {error && <p role="alert" className={styles.error}>{error}</p>}
       {!approved && (draft.log || review) && (
         <div className={styles.draft}>
-          <label htmlFor={review ? 'concrete-review' : undefined}>{review ? 'Review and edit' : 'Current concrete log'}</label>
+          <label htmlFor={review ? 'concrete-review' : undefined}>{review ? (pasting ? 'Paste or edit your complete concrete log' : 'Review and edit') : 'Current concrete log'}</label>
           {review ? (
-            <textarea id="concrete-review" rows={16} maxLength={16000} value={draft.log}
+            <textarea id="concrete-review" rows={16} value={draft.log}
               onChange={event => save({ ...draft, log: event.target.value })} />
           ) : <details className={styles.concretePreview}>
             <summary>View running log</summary>
             <p className={styles.concreteText}>{draft.log}</p>
           </details>}
-          <button type="button" disabled={busy || voiceActive || Boolean(note.trim()) || photos.length > 0}
-            onClick={() => setReview(!review)}>{review ? 'Back to conversation' : 'Review concrete log'}</button>
+          <button type="button" disabled={busy || voiceActive || (!review && (Boolean(note.trim()) || photos.length > 0))}
+            onClick={() => { setPasting(false); setReview(!review) }}>{review ? 'Back to conversation' : 'Review concrete log'}</button>
+          {review && draft.log.length > 16000 && <p role="alert">
+            The log is {draft.log.length.toLocaleString()} characters. Shorten it to 16,000 characters to approve. Your text is still here.
+          </p>}
           {review && canApprove && <button type="button" className={styles.primary}
-            disabled={busy || !draft.log.trim()} onClick={approve}>{busy ? 'Saving…' : 'Approve and save'}</button>}
+            disabled={busy || !draft.log.trim() || draft.log.length > 16000} onClick={approve}>{busy ? 'Saving…' : 'Approve and save'}</button>}
         </div>
       )}
       {!approved && <p className={styles.local}>The concrete draft is kept in this browser tab until approved.</p>}
