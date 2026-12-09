@@ -5,13 +5,20 @@ import ReportVoiceNote from './ReportVoiceNote'
 import styles from './FieldAssistant.module.css'
 
 const empty = { log: '', turns: [] }
+const batchSize = 3
+const maxPhotoBytes = 1_000_000
 
 async function ticketPhoto(file) {
+  if (file.type === 'image/jpeg' && file.size <= maxPhotoBytes) return file
   const url = URL.createObjectURL(file)
   try {
     const image = new Image()
-    image.src = url
-    await image.decode()
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Photo load timed out')), 12000)
+      image.onload = () => { clearTimeout(timer); resolve() }
+      image.onerror = () => { clearTimeout(timer); reject(new Error('Could not read photo')) }
+      image.src = url
+    })
     const scale = Math.min(1, 2400 / Math.max(image.naturalWidth, image.naturalHeight))
     const canvas = document.createElement('canvas')
     canvas.width = Math.max(1, Math.round(image.naturalWidth * scale))
@@ -22,7 +29,7 @@ async function ticketPhoto(file) {
     ctx.drawImage(image, 0, 0, canvas.width, canvas.height)
     for (const quality of [0.88, 0.7, 0.52]) {
       const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', quality))
-      if (blob?.size && blob.size <= 2_000_000) return blob
+      if (blob?.size && blob.size <= maxPhotoBytes) return blob
     }
     throw new Error('Photo is too large')
   } finally {
@@ -41,6 +48,7 @@ export default function ConcreteFieldLog({ projectId, userId, date }) {
   const [error, setError] = useState('')
   const [review, setReview] = useState(false)
   const [photos, setPhotos] = useState([])
+  const [progress, setProgress] = useState('')
   const [approved, setApproved] = useState(null)
   const [canApprove, setCanApprove] = useState(false)
   const [file, setFile] = useState(null)
@@ -135,32 +143,56 @@ export default function ConcreteFieldLog({ projectId, userId, date }) {
     setError('')
     setNote(input)
     let next = draft
-    let remaining = files
+    let offset = 0
+    let processed = 0
     let pendingNote = input
+    const unreadable = []
+    if (files.length) setProgress(`Preparing ${files.length} photos…`)
+    else setProgress('')
     try {
-      for (const file of files.length ? files : [null]) {
+      do {
+        const selected = files.slice(offset, offset + batchSize)
         const body = new FormData()
         body.set('date', date)
         body.set('log', next.log)
         body.set('followUp', next.turns.at(-1)?.reply || '')
         body.set('note', pendingNote)
-        if (file) {
-          const image = await ticketPhoto(file).catch(() => { throw new Error('Could not open this photo. Try a clearer JPEG photo or screenshot.') })
-          body.set('photo', image, 'ticket.jpg')
+        const uploaded = []
+        for (const file of selected) {
+          try {
+            const image = await ticketPhoto(file)
+            body.append('photo', image, file.name)
+            uploaded.push(file)
+          } catch {
+            if (!unreadable.includes(file)) unreadable.push(file)
+          }
         }
-        const response = await fetch(route, { method: 'POST', body })
-        const data = await response.json().catch(() => ({}))
-        if (!response.ok) throw new Error(data.error || 'Could not update this concrete log.')
-        const summary = [pendingNote.trim(), file ? `Uploaded ${file.name}` : ''].filter(Boolean).join('\n')
-        next = { log: data.log, turns: [...next.turns, { note: summary, reply: data.reply }].slice(-60) }
-        save(next)
-        pendingNote = ''
-        setNote('')
-        remaining = remaining.slice(1)
-        setPhotos(remaining)
+        if (uploaded.length || pendingNote.trim()) {
+          if (files.length) {
+            setProgress(`Reading photos ${offset + 1}–${offset + selected.length} of ${files.length}…`)
+          }
+          const response = await fetch(route, { method: 'POST', body, signal: AbortSignal.timeout(70000) })
+          const data = await response.json().catch(() => ({}))
+          if (!response.ok) throw new Error(data.error || 'Could not update this concrete log.')
+          const summary = [pendingNote.trim(), uploaded.length ? `Photos: ${uploaded.map(photo => photo.name).join(', ')}` : '']
+            .filter(Boolean).join('\n')
+          next = { log: data.log, turns: [...next.turns, { note: summary, reply: data.reply }].slice(-60) }
+          save(next)
+          processed += uploaded.length
+          pendingNote = ''
+          setNote('')
+        }
+        offset += selected.length
+        setPhotos([...unreadable, ...files.slice(offset)])
+      } while (offset < files.length)
+      if (files.length) setProgress(`Processed ${processed} of ${files.length} selected photos. Review the log for extracted details.`)
+      if (unreadable.length) {
+        setError(`Could not open ${unreadable.map(photo => photo.name).join(', ')}. Try replacing those files with JPEG photos or screenshots.`)
       }
     } catch (failure) {
-      setError(failure.message)
+      setPhotos([...new Set([...unreadable, ...files.slice(offset)])])
+      if (files.length) setProgress(`Processed ${processed} of ${files.length} selected photos. Remaining photos are ready to retry.`)
+      setError(failure.name === 'TimeoutError' ? 'Photo processing timed out. Tap Retry photos to continue.' : failure.message)
     } finally {
       sending.current = false
       setBusy(false)
@@ -197,13 +229,21 @@ export default function ConcreteFieldLog({ projectId, userId, date }) {
           <form onSubmit={event => { event.preventDefault(); void send(note, photos) }}>
             <label htmlFor="concrete-photos">Ticket and test photos</label>
             <input id="concrete-photos" type="file" accept="image/*" multiple disabled={busy || voiceBusy}
-              onChange={event => { setPhotos(Array.from(event.target.files)); event.target.value = '' }} />
-            {photos.length > 0 && <p>{photos.length} {photos.length === 1 ? 'photo' : 'photos'} ready. <button type="button" disabled={busy} onClick={() => setPhotos([])}>Clear photos</button></p>}
+              onChange={event => {
+                const selection = Array.from(event.target.files)
+                event.target.value = ''
+                if (!selection.length) return
+                const queued = [...photos, ...selection]
+                setPhotos(queued)
+                void send(note, queued)
+              }} />
+            {progress && <p role="status">{progress}</p>}
+            {!busy && photos.length > 0 && <p>{photos.length} photos remaining. <button type="button" onClick={() => setPhotos([])}>Clear photos</button></p>}
             <label htmlFor="concrete-note">Type a reply or placement note</label>
             <textarea id="concrete-note" rows={2} maxLength={4000} disabled={busy || voiceBusy}
               value={note} onChange={event => setNote(event.target.value)} />
             <button className={styles.primary} disabled={busy || voiceBusy || (!note.trim() && !photos.length)}>
-              {busy ? 'Updating log…' : 'Send'}
+              {busy ? 'Updating log…' : photos.length ? 'Retry photos' : 'Send note'}
             </button>
           </form>
         </div>
