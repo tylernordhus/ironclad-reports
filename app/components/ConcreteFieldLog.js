@@ -55,6 +55,7 @@ export default function ConcreteFieldLog({ projectId, userId, date, visible }) {
   const [progress, setProgress] = useState('')
   const [approved, setApproved] = useState(null)
   const [canApprove, setCanApprove] = useState(false)
+  const [preparingPdf, setPreparingPdf] = useState(false)
   const [file, setFile] = useState(null)
   const [downloadUrl, setDownloadUrl] = useState('')
   const route = `/api/projects/${encodeURIComponent(projectId)}/field-assistant/concrete`
@@ -102,15 +103,23 @@ export default function ConcreteFieldLog({ projectId, userId, date, visible }) {
   }
 
   async function preparePdf() {
-    setBusy(true)
+    if (preparingPdf) return
+    setPreparingPdf(true)
     setError('')
     try {
-      const { createConcreteLogPdf } = await import('@/lib/concrete-log-pdf')
-      setFile(await createConcreteLogPdf(approved))
-    } catch {
-      setError('Could not prepare the PDF.')
+      const response = await fetch(`${route}/approved?date=${encodeURIComponent(approved.work_date)}&format=pdf`)
+      if (!response.ok || !response.headers.get('content-type')?.includes('application/pdf')) {
+        const failure = await response.json().catch(() => ({}))
+        throw new Error(failure.error || 'Could not prepare the PDF.')
+      }
+      const project = approved.project_name.replace(/[^a-z0-9 -]/gi, '').slice(0, 60).trim() || 'Project'
+      setFile(new File([await response.blob()], `${approved.work_date} - ${project} - Concrete Placement Report.pdf`, {
+        type: 'application/pdf',
+      }))
+    } catch (failure) {
+      setError(failure.message || 'Could not prepare the PDF.')
     } finally {
-      setBusy(false)
+      setPreparingPdf(false)
     }
   }
 
@@ -231,7 +240,7 @@ export default function ConcreteFieldLog({ projectId, userId, date, visible }) {
         <h3>Approved concrete log</h3>
         <p className={styles.concreteText}>{approved.content}</p>
         <div className={styles.reviewActions}>
-          <button type="button" disabled={busy} onClick={preparePdf}>Prepare PDF</button>
+          <button type="button" disabled={preparingPdf} onClick={preparePdf}>{preparingPdf ? 'Preparing PDF…' : 'Prepare PDF'}</button>
           {file && typeof navigator.share === 'function' && navigator.canShare?.({ files: [file] }) &&
             <button type="button" onClick={share}>Share to Drive</button>}
           {file && downloadUrl && <a href={downloadUrl} download={file.name}>Download PDF</a>}

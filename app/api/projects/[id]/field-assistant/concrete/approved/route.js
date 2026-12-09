@@ -19,17 +19,29 @@ async function access(projectId, date) {
   return { table: client.from('concrete_field_logs'), key, canApprove, projectName: project.project_name }
 }
 
+export const maxDuration = 60
+
 const fields = 'content, approved_at, work_date, project_name'
 
 export async function GET(request, { params }) {
   try {
-    const context = await access(params.id, new URL(request.url).searchParams.get('date'))
+    const query = new URL(request.url).searchParams
+    const context = await access(params.id, query.get('date'))
     if (context.response) return context.response
     const { data, error } = await context.table.select(fields).match(context.key).maybeSingle()
     if (error) throw error
+    if (query.get('format') === 'pdf') {
+      if (!data) return respond({ error: 'Approve the concrete log before preparing its PDF.' }, 404)
+      const { extractConcreteLog } = await import('@/lib/concrete-log-report')
+      const { createConcreteLogPdf } = await import('@/lib/concrete-log-pdf')
+      const report = await extractConcreteLog(data.content)
+      return new Response(await createConcreteLogPdf(data, report), {
+        headers: { 'Content-Type': 'application/pdf', 'Cache-Control': 'private, no-store' },
+      })
+    }
     return respond({ approved: data, canApprove: context.canApprove })
   } catch {
-    return respond({ error: 'Could not load the approved concrete log.' }, 503)
+    return respond({ error: 'Could not load the approved concrete log or prepare its PDF. Try again.' }, 503)
   }
 }
 
